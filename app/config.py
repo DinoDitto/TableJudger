@@ -13,7 +13,9 @@ GAMES_DIR = DATA_DIR / "games"
 STATIC_DIR = ROOT / "static"
 
 # --- LLM ---
+PROVIDER = os.getenv("TJ_PROVIDER", "auto").strip().lower()  # auto / claude / gemini
 MODEL = os.getenv("TJ_MODEL", "claude-opus-5-5")
+GEMINI_MODEL = os.getenv("TJ_GEMINI_MODEL", "gemini-2.5-flash")
 # effort 控制思考深度、延遲與成本：low / medium / high / xhigh / max
 EFFORT_JUDGE = os.getenv("TJ_EFFORT_JUDGE", "medium")
 EFFORT_TUTORIAL = os.getenv("TJ_EFFORT_TUTORIAL", "medium")

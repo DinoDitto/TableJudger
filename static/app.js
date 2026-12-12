@@ -16,7 +16,9 @@ const state = {
   tab: "judge",
   tutorial: null,
   step: 0,
-  explain: {}, // step -> { text, times, done }
+  inPreIntro: true,
+  setupDone: {},
+  explain: {}, // step (-1 for preintro, 0..4 for steps) -> { text, times, done }
   sessionId: null,
   cards: [],
   busy: false,
@@ -317,27 +319,31 @@ renderTheme();
 /* ============================== 卡牌名稱上色 ============================== */
 // 卡名清單來自 5 分鐘教學（AI 依規則書整理，每張卡一個顏色），所以任何遊戲都適用
 const TERM_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "gray"];
-let termMatcher = null; // { re, color: Map<名稱, 顏色> }
+let termMatcher = null; // { re, color: Map<名稱, 顏色>, term: Map<名稱, termObj> }
 
 function buildTerms() {
   const color = new Map();
+  const term = new Map();
   for (const t of state.tutorial?.data?.terms || []) {
     const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
     for (const n of [t.name, ...(t.aliases || [])]) {
       const s = String(n || "").trim();
-      if (s.length >= 2 && !color.has(s)) color.set(s, c);
+      if (s.length >= 2 && !color.has(s)) {
+        color.set(s, c);
+        term.set(s, t);
+      }
     }
   }
   if (!color.size) return (termMatcher = null);
   // 長的先比對：「爆炸小小兵卡」優先於「爆炸小小兵」
   const names = [...color.keys()].sort((a, b) => b.length - a.length).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  termMatcher = { re: new RegExp(names.join("|"), "g"), color };
+  termMatcher = { re: new RegExp(names.join("|"), "g"), color, term };
 }
 
-/** 把 root 裡文字中的卡名包成有顏色的 <span>。只動文字，不碰按鈕、輸入框和已上色的字；重複呼叫沒有副作用。 */
+/** 把 root 裡文字中的卡名包成有顏色的 <span>。有功能說明時升級為可點擊標籤。 */
 function highlightTerms(root) {
   if (!termMatcher || !root) return;
-  const { re, color } = termMatcher;
+  const { re, color, term } = termMatcher;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (n.parentElement?.closest("button, input, textarea, .term, .trail") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
@@ -352,8 +358,16 @@ function highlightTerms(root) {
     n.data.replace(re, (m, at) => {
       frag.append(n.data.slice(last, at));
       const span = document.createElement("span");
-      span.className = `term c-${color.get(m)}`;
+      const info = term.get(m);
+      const clickable = !!(info && (info.brief || info.timing || info.refs?.length));
+      span.className = `term c-${color.get(m)}${clickable ? " term-btn" : ""}`;
       span.textContent = m;
+      if (clickable) {
+        span.dataset.term = info.name;
+        span.setAttribute("role", "button");
+        span.tabIndex = 0;
+        span.title = "點一下查看功能說明";
+      }
       frag.append(span);
       last = at + m.length;
       return m;
@@ -362,6 +376,113 @@ function highlightTerms(root) {
     n.replaceWith(frag);
   }
 }
+
+function openTermSheet(name) {
+  const t = (state.tutorial?.data?.terms || []).find((x) => x.name === name);
+  if (!t) return;
+  const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
+  const sheet = openSheet(`
+    <h2><span class="term c-${c}">${esc(t.name)}</span>${t.category ? ` <span class="muted" style="font-size:.85rem">${esc(t.category)}</span>` : ""}</h2>
+    ${t.timing ? `<p><span class="card-timing">${esc(t.timing)}</span></p>` : ""}
+    <p class="say-text">${esc(t.brief || "規則書沒有額外的功能簡介。")}</p>
+    ${t.aliases?.length ? `<p class="muted" style="font-size:.85rem">常見簡稱：${esc(t.aliases.join("、"))}</p>` : ""}
+    <div class="refs">${refChips(t.refs)}</div>
+    <div class="row-gap" style="margin-top:1rem">
+      <button class="btn primary" id="term-ask">問 AI 裁判這張卡</button>
+      <button class="btn ghost" data-close>關閉</button>
+    </div>`);
+  $$(".ref-chip", sheet).forEach((b) => (b.onclick = () => showRef(b.dataset.ref)));
+  $("#term-ask", sheet).onclick = () => {
+    closeSheet();
+    ask(`「${t.name}」怎麼用？有什麼限制或容易搞錯的地方？`);
+  };
+}
+
+document.addEventListener("click", (e) => {
+  const el = e.target.closest(".term-btn");
+  if (el?.dataset.term) openTermSheet(el.dataset.term);
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("term-btn")) {
+    e.preventDefault();
+    openTermSheet(e.target.dataset.term);
+  }
+});
+
+function groupTerms(terms) {
+  const map = new Map();
+  for (const t of terms) {
+    const cat = (t.category || "").trim() || "核心項目";
+    if (!map.has(cat)) map.set(cat, []);
+    map.get(cat).push(t);
+  }
+  return [...map.entries()];
+}
+
+function renderCardItems(terms, openAll = false) {
+  const groups = groupTerms(terms);
+  const expandAll = openAll || terms.length <= 8;
+  return `<div class="card-groups">${groups
+    .map(
+      ([cat, items], idx) => `<details class="card-group" ${expandAll || idx === 0 ? "open" : ""}>
+      <summary><span>${esc(cat)}</span><span class="cg-count">${items.length} 項</span></summary>
+      <div class="card-list">${items
+        .map((t) => {
+          const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
+          return `<div class="card-item c-${c}" style="--tc:var(--c-${c})">
+            <div class="card-item-head">
+              <span class="term c-${c}">${esc(t.name)}</span>
+              ${t.timing ? `<span class="card-timing">${esc(t.timing)}</span>` : ""}
+            </div>
+            ${t.brief ? `<p class="card-brief">${esc(t.brief)}</p>` : `<p class="card-brief muted">（舊版資料，重新產生教學後會補上功能說明）</p>`}
+            <div class="card-item-foot">
+              <div class="refs">${refChips(t.refs)}</div>
+              <button type="button" class="btn ghost btn-xs" data-card-ask="${esc(t.name)}">問裁判</button>
+            </div>
+          </div>`;
+        })
+        .join("")}</div></details>`
+    )
+    .join("")}</div>`;
+}
+
+function openGlossarySheet() {
+  const terms = state.tutorial?.data?.terms || [];
+  if (!terms.length) return toast("教學準備完成後，這裡會顯示卡牌與核心配件小抄");
+  const label = state.tutorial?.data?.card_intro?.label || "卡牌與配件";
+  const hasBrief = terms.some((t) => t.brief);
+  const sheet = openSheet(`
+    <h2>${esc(label)}小抄</h2>
+    <p class="muted">對局中隨時查功能，點頁碼看原文，不確定就按「問裁判」。</p>
+    ${hasBrief ? "" : `<div class="row-gap" style="margin:.4rem 0"><span class="muted">目前為舊版教學資料，尚無功能簡介。</span><button class="btn ghost btn-xs" id="g-regen">重新產生</button></div>`}
+    <input id="g-search" class="glossary-search" placeholder="搜尋卡名、分類或功能…" autocomplete="off" />
+    <div id="g-body"></div>
+    <div class="close-row"><button class="btn block" data-close>關閉</button></div>`);
+
+  const draw = (q = "") => {
+    const kw = q.trim().toLowerCase();
+    const filtered = kw
+      ? terms.filter((t) => [t.name, ...(t.aliases || []), t.category, t.brief, t.timing].join(" ").toLowerCase().includes(kw))
+      : terms;
+    const body = $("#g-body", sheet);
+    body.innerHTML = filtered.length ? renderCardItems(filtered, !!kw) : `<p class="muted">找不到符合「${esc(q)}」的項目。</p>`;
+    $$(".ref-chip", body).forEach((b) => (b.onclick = () => showRef(b.dataset.ref)));
+    $$("[data-card-ask]", body).forEach(
+      (b) =>
+        (b.onclick = () => {
+          closeSheet();
+          ask(`「${b.dataset.cardAsk}」怎麼用？有什麼限制或容易搞錯的地方？`);
+        })
+    );
+  };
+  $("#g-search", sheet).oninput = (e) => draw(e.target.value);
+  $("#g-regen", sheet)?.addEventListener("click", () => {
+    closeSheet();
+    regenerateTutorial();
+  });
+  draw();
+}
+$("#btn-glossary").onclick = openGlossarySheet;
 
 /* ============================== 路由 ============================== */
 function route() {
@@ -440,6 +561,10 @@ async function openGame(id, tab) {
       location.hash = "#/";
       return;
     }
+    let setupDone = {};
+    try {
+      setupDone = JSON.parse(sessionStorage.getItem(`tj.chk.${id}`) || "{}");
+    } catch {}
     Object.assign(state, {
       game,
       loadedId: id,
@@ -447,6 +572,8 @@ async function openGame(id, tab) {
       tutorial: null,
       explain: {},
       step: +sessionStorage.getItem(`tj.step.${id}`) || 0,
+      inPreIntro: sessionStorage.getItem(`tj.inpre.${id}`) !== "0",
+      setupDone,
       sessionId: sessionStorage.getItem(`tj.sid.${id}`),
       match: loadMatch(id),
       houseRules: [],
@@ -558,6 +685,7 @@ function loadMatch(id) {
 function saveMatch() {
   localStorage.setItem(`tj.match.${state.game.id}`, JSON.stringify(state.match));
   renderTurn();
+  if (state.tab === "teach") renderTeach();
 }
 function curPlayer() {
   const p = state.match.players;
@@ -678,11 +806,25 @@ $("#ask-form").onsubmit = (e) => {
   ask(v);
 };
 
+function teachContext() {
+  if (state.tab !== "teach" || state.tutorial?.status !== "ready") return null;
+  const d = state.tutorial.data;
+  if (!d) return null;
+  if (state.inPreIntro) {
+    const label = d.card_intro?.label || "卡牌與配件";
+    return `玩家目前正在看「開局前先修：認識${label}功能」。總覽：${d.card_intro?.say || ""}`;
+  }
+  const s = d.steps?.[state.step];
+  if (!s) return null;
+  return `玩家目前正在看教學第 ${state.step + 1} 步「${s.title}」：${s.say}`;
+}
+
 async function ask(question) {
   question = (question || "").trim();
   if (!question) return;
   if (state.busy) return toast("上一題還在回答中");
   if (state.game.status !== "ready") return toast("規則書還在讀取中，請稍候");
+  const context = teachContext();
   if (state.tab !== "judge") setTab("judge");
   $(".empty-thread", $("#thread"))?.remove();
 
@@ -693,7 +835,7 @@ async function ask(question) {
   try {
     await sse(
       "/api/chat",
-      { game_id: state.game.id, question, session_id: state.sessionId, match: matchPayload() },
+      { game_id: state.game.id, question, session_id: state.sessionId, match: matchPayload(), context },
       (ev) => onChatEvent(card, ev)
     );
   } catch (err) {
@@ -899,6 +1041,10 @@ function renderCard(card) {
 }
 
 async function sendFeedback(card, verdict, correction = "") {
+  if (state.game) {
+    state.game.feedback = state.game.feedback || { ok: 0, wrong: 0 };
+    if (verdict in state.game.feedback) state.game.feedback[verdict]++;
+  }
   try {
     await api(
       "/api/feedback",
@@ -1019,6 +1165,53 @@ function openSaveHouseSheet(card, prefill, source) {
 }
 
 /* ============================== 5 分鐘教學 ============================== */
+function playerCountMatches(label, n) {
+  if (!n) return false;
+  const range = label.match(/(\d+)\s*[-–~～到至]\s*(\d+)/);
+  if (range) return n >= +range[1] && n <= +range[2];
+  const plus = label.match(/(\d+)\s*\+/);
+  if (plus) return n >= +plus[1];
+  const nums = [...label.matchAll(/\d+/g)].map((m) => +m[0]);
+  return nums.includes(n);
+}
+
+function renderHouseNotice() {
+  const active = (state.houseRules || []).filter((r) => r.enabled);
+  if (!active.length) return "";
+  return `<div class="house-notice">
+    <div class="house-notice-head">
+      <strong>本桌特別約定（已啟用 ${active.length} 條家規，優先於原規則）</strong>
+      <button type="button" class="btn ghost btn-xs" id="t-go-house">管理家規</button>
+    </div>
+    <ul>${active.map((r) => `<li>#${r.id} ${esc(r.text)}</li>`).join("")}</ul>
+  </div>`;
+}
+
+function renderSetupExtras(data) {
+  const notes = data.player_count_notes || [];
+  const checks = data.setup_checklist || [];
+  if (!notes.length && !checks.length) return "";
+  const curN = state.match?.players?.length || 0;
+  let html = `<div class="setup-box">`;
+  if (notes.length) {
+    html += `<div><div class="sec-label">依人數調整設置${curN ? `（目前設定 ${curN} 人）` : ""}</div>
+      <div class="player-notes">${notes
+        .map((n) => `<div class="pnote ${playerCountMatches(n.players, curN) ? "active" : ""}"><strong>${esc(n.players)}</strong>${esc(n.note)}</div>`)
+        .join("")}</div></div>`;
+  }
+  if (checks.length) {
+    html += `<div><div class="sec-label">開局擺設核對清單（邊擺邊打勾）</div>
+      <div class="checklist">${checks
+        .map(
+          (item, idx) => `<label class="check-item ${state.setupDone[idx] ? "checked" : ""}">
+          <input type="checkbox" data-chk="${idx}" ${state.setupDone[idx] ? "checked" : ""} />
+          <span>${esc(item)}</span></label>`
+        )
+        .join("")}</div></div>`;
+  }
+  return html + `</div>`;
+}
+
 function renderTeach() {
   const body = $("#teach-body");
   const g = state.game;
@@ -1042,41 +1235,121 @@ function renderTeach() {
     return;
   }
 
-  const steps = t.data.steps;
+  const d = t.data;
+  const steps = d.steps;
   const i = Math.min(Math.max(state.step, 0), steps.length - 1);
   state.step = i;
-  const s = steps[i];
-  const ex = state.explain[i];
-  const meta = [t.data.players, t.data.play_time].filter(Boolean).join(" · ");
-  body.innerHTML = `
-    <div class="panel teach-summary">
-      <p class="big">${esc(t.data.summary)}</p>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
-    </div>
-    <div class="step-card">
-      <div class="step-progress">${steps.map((_, j) => `<span class="${j <= i ? "done" : ""}"></span>`).join("")}</div>
-      <div class="step-count">第 ${i + 1} 步 / 共 ${steps.length} 步</div>
-      <div class="step-title">${esc(s.title)}</div>
-      <ul class="key-points">${(s.key_points || []).map((k) => `<li>${esc(k)}</li>`).join("")}</ul>
-      <p class="say-text">${esc(s.say)}</p>
-      ${s.teacher_tip ? `<div class="teacher-tip"><div class="sec-label">老師這樣講</div>${esc(s.teacher_tip)}</div>` : ""}
-      <div class="refs">${refChips(s.refs)}</div>
-      ${
-        ex
-          ? `<div class="explain-box"><div class="sec-label">換個說法${ex.times > 1 ? `（第 ${ex.times} 次）` : ""}</div>
-             <div class="sec-body">${ex.text ? esc(ex.text).replace(/\n/g, "<br>") : `<span class="trail"><span class="spin"></span>想一個更簡單的說法…</span>`}</div></div>`
-          : ""
-      }
-    </div>
-    <div class="step-nav">
-      <button class="btn" id="st-prev" ${i === 0 ? "disabled" : ""}>上一步</button>
-      <button class="btn" id="st-say">重聽</button>
-      <button class="btn" id="st-confused" ${ex && !ex.done ? "disabled" : ""}>聽不懂</button>
-      <button class="btn next" id="st-next">${i === steps.length - 1 ? "開始玩" : "下一步"}</button>
-    </div>
-    ${faqPanel(t.data.faq)}
-    ${correctionsPanel(t.data.corrections)}
-    <div class="panel row-between"><span class="muted">教學內容不對或規則書更新了？</span><button class="btn ghost" id="st-regen">重新產生</button></div>`;
+  const intro = d.card_intro || {};
+  const introLabel = intro.label || "卡牌與配件";
+  const terms = d.terms || [];
+  const hasCardIntro = !!(intro.say || terms.some((x) => x.brief));
+  const meta = [d.players, d.play_time].filter(Boolean).join(" · ");
+  const totalBars = steps.length + 1;
 
+  const summaryHtml = `
+    <div class="panel teach-summary">
+      <p class="big">${esc(d.summary)}</p>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
+    </div>
+    ${renderHouseNotice()}`;
+
+  let mainHtml = "";
+  if (state.inPreIntro) {
+    const ex = state.explain[-1];
+    mainHtml = hasCardIntro
+      ? `<div class="step-card">
+          <div class="step-progress">${Array.from({ length: totalBars }, (_, j) => `<span class="${j === 0 ? "done" : ""}"></span>`).join("")}</div>
+          <div class="step-count">開局前先修 · 認識${esc(introLabel)}</div>
+          <div class="step-title">先認識有哪些${esc(introLabel)}</div>
+          ${intro.key_points?.length ? `<ul class="key-points">${intro.key_points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul>` : ""}
+          ${intro.say ? `<p class="say-text">${esc(intro.say)}</p>` : ""}
+          ${terms.length ? renderCardItems(terms) : ""}
+          <div class="refs">${refChips(intro.refs)}</div>
+          ${
+            ex
+              ? `<div class="explain-box"><div class="sec-label">換個說法${ex.times > 1 ? `（第 ${ex.times} 次）` : ""}</div>
+                 <div class="sec-body">${ex.text ? esc(ex.text).replace(/\n/g, "<br>") : `<span class="trail"><span class="spin"></span>想一個更簡單的說法…</span>`}</div></div>`
+              : ""
+          }
+        </div>
+        <div class="step-nav">
+          <button class="btn" id="st-skip-pre">略過介紹</button>
+          <button class="btn" id="st-say">重聽</button>
+          <button class="btn" id="st-confused" ${ex && !ex.done ? "disabled" : ""}>聽不懂</button>
+          <button class="btn next" id="st-enter">進入教學</button>
+        </div>`
+      : `<div class="step-card">
+          <div class="step-count">開局前先修 · 認識${esc(introLabel)}</div>
+          <div class="step-title">這份教學是舊版格式</div>
+          <p class="say-text">尚未包含各張卡牌／配件的功能簡介。點下方重新產生一次教學，就能啟用完整先修介紹與點擊卡名小卡。</p>
+          <div class="row-gap" style="margin-top:.8rem">
+            <button class="btn primary" id="st-regen-pre">重新產生教學</button>
+            <button class="btn ghost" id="st-skip-pre">先略過，看 5 步教學</button>
+          </div>
+        </div>`;
+  } else {
+    const s = steps[i];
+    const ex = state.explain[i];
+    const doneIdx = i + 1;
+    const isSetupStep = i === 1;
+    mainHtml = `
+      <div class="step-card">
+        <div class="step-progress">${Array.from({ length: totalBars }, (_, j) => `<span class="${j <= doneIdx ? "done" : ""}"></span>`).join("")}</div>
+        <div class="step-count">第 ${i + 1} 步 / 共 ${steps.length} 步</div>
+        <div class="step-title">${esc(s.title)}</div>
+        <ul class="key-points">${(s.key_points || []).map((k) => `<li>${esc(k)}</li>`).join("")}</ul>
+        <p class="say-text">${esc(s.say)}</p>
+        ${isSetupStep ? renderSetupExtras(d) : ""}
+        ${s.teacher_tip ? `<div class="teacher-tip"><div class="sec-label">老師這樣講</div>${esc(s.teacher_tip)}</div>` : ""}
+        <div class="refs">${refChips(s.refs)}</div>
+        ${
+          ex
+            ? `<div class="explain-box"><div class="sec-label">換個說法${ex.times > 1 ? `（第 ${ex.times} 次）` : ""}</div>
+               <div class="sec-body">${ex.text ? esc(ex.text).replace(/\n/g, "<br>") : `<span class="trail"><span class="spin"></span>想一個更簡單的說法…</span>`}</div></div>`
+            : ""
+        }
+      </div>
+      <div class="step-nav">
+        <button class="btn" id="st-prev">上一步</button>
+        <button class="btn" id="st-say">重聽</button>
+        <button class="btn" id="st-confused" ${ex && !ex.done ? "disabled" : ""}>聽不懂</button>
+        <button class="btn next" id="st-next">${i === steps.length - 1 ? "開始玩" : "下一步"}</button>
+      </div>`;
+  }
+
+  body.innerHTML =
+    summaryHtml +
+    mainHtml +
+    faqPanel(d.faq) +
+    correctionsPanel(d.corrections) +
+    `<div class="panel row-between"><span class="muted">教學內容不對或規則書更新了？</span><button class="btn ghost" id="st-regen">重新產生</button></div>`;
+
+  $("#t-go-house")?.addEventListener("click", () => setTab("house"));
+
+  // 開局核對清單勾選
+  $$("[data-chk]", body).forEach(
+    (cb) =>
+      (cb.onchange = () => {
+        state.setupDone[cb.dataset.chk] = cb.checked;
+        sessionStorage.setItem(`tj.chk.${g.id}`, JSON.stringify(state.setupDone));
+        cb.closest(".check-item")?.classList.toggle("checked", cb.checked);
+      })
+  );
+
+  // 先修步驟按鈕
+  const enterSteps = (speak = false) => {
+    state.inPreIntro = false;
+    state.step = 0;
+    sessionStorage.setItem(`tj.inpre.${g.id}`, "0");
+    sessionStorage.setItem(`tj.step.${g.id}`, "0");
+    renderTeach();
+    window.scrollTo({ top: 0 });
+    if (speak && state.tts) speakStep();
+  };
+  $("#st-skip-pre")?.addEventListener("click", () => enterSteps(false));
+  $("#st-enter")?.addEventListener("click", () => enterSteps(true));
+  $("#st-regen-pre")?.addEventListener("click", () => regenerateTutorial());
+
+  // 標準 5 步導覽
   const go = (j) => {
     state.step = j;
     sessionStorage.setItem(`tj.step.${g.id}`, j);
@@ -1084,17 +1357,28 @@ function renderTeach() {
     window.scrollTo({ top: 0 });
     if (state.tts) speakStep();
   };
-  $("#st-prev").onclick = () => go(i - 1);
-  $("#st-next").onclick = () => {
+  $("#st-prev")?.addEventListener("click", () => {
+    if (i === 0) {
+      state.inPreIntro = true;
+      sessionStorage.setItem(`tj.inpre.${g.id}`, "1");
+      renderTeach();
+      window.scrollTo({ top: 0 });
+      if (state.tts) speakStep();
+      return;
+    }
+    go(i - 1);
+  });
+  $("#st-next")?.addEventListener("click", () => {
     if (i < steps.length - 1) return go(i + 1);
     setTab("judge");
     toast("開始遊戲！有問題就按住下方按鈕問");
-  };
-  $("#st-say").onclick = () => speakStep(true);
-  $("#st-confused").onclick = () => explainStep(i);
+  });
+  $("#st-say")?.addEventListener("click", () => speakStep(true));
+  $("#st-confused")?.addEventListener("click", () => explainStep(state.inPreIntro ? -1 : i));
   $("#st-regen").onclick = () => confirm("重新產生 5 分鐘教學？") && regenerateTutorial();
   $$(".ref-chip", body).forEach((b) => (b.onclick = () => showRef(b.dataset.ref)));
   $$("[data-faq-ask]", body).forEach((b) => (b.onclick = () => ask(b.dataset.faqAsk)));
+  $$("[data-card-ask]", body).forEach((b) => (b.onclick = () => ask(`「${b.dataset.cardAsk}」怎麼用？有什麼限制或容易搞錯的地方？`)));
   highlightTerms(body);
 }
 
@@ -1131,6 +1415,13 @@ function correctionsPanel(list) {
 }
 
 function speakStep(force) {
+  if (state.inPreIntro) {
+    const intro = state.tutorial?.data?.card_intro;
+    const ex = state.explain[-1];
+    if (force && ex?.text) return Speech.speak(ex.text);
+    if (intro?.say) Speech.speak(`先認識有哪些${intro.label || "卡牌與配件"}。${intro.say}`);
+    return;
+  }
   const s = state.tutorial?.data?.steps?.[state.step];
   if (!s) return;
   const ex = state.explain[state.step];
@@ -1140,19 +1431,21 @@ function speakStep(force) {
 async function explainStep(i) {
   const prev = state.explain[i];
   const times = (prev?.times || 0) + 1;
+  const previous_text = prev?.text || "";
   const ex = (state.explain[i] = { text: "", times, done: false });
+  const isCurrent = () => state.tab === "teach" && ((i === -1 && state.inPreIntro) || (i >= 0 && !state.inPreIntro && state.step === i));
   renderTeach();
   try {
-    await sse(`/api/games/${state.game.id}/tutorial/explain`, { step: i, times }, (ev) => {
+    await sse(`/api/games/${state.game.id}/tutorial/explain`, { step: i, times, previous_text }, (ev) => {
       if (ev.type === "text") ex.text += ev.text;
       if (ev.type === "error") ex.text = ev.text;
-      if (state.tab === "teach" && state.step === i) renderTeach();
+      if (isCurrent()) renderTeach();
     });
   } catch (err) {
     ex.text = `連線失敗：${err.message}`;
   }
   ex.done = true;
-  if (state.tab === "teach" && state.step === i) {
+  if (isCurrent()) {
     renderTeach();
     if (state.tts) Speech.speak(ex.text);
   }
@@ -1163,6 +1456,8 @@ async function regenerateTutorial() {
     state.tutorial = await api(`/api/games/${state.game.id}/tutorial`, { method: "POST" });
     state.explain = {};
     state.step = 0;
+    state.inPreIntro = true;
+    sessionStorage.removeItem(`tj.inpre.${state.game.id}`);
     renderTeach();
     tick();
   } catch (err) {
@@ -1277,6 +1572,7 @@ async function loadHouseRules() {
     state.houseRules = [];
   }
   if (state.tab === "house") renderHouse();
+  if (state.tab === "teach") renderTeach();
 }
 
 const SOURCE_LABEL = { manual: "手動新增", correction: "糾正 AI", not_in_rulebook: "規則書沒寫" };
@@ -1362,7 +1658,7 @@ async function renderBook() {
     `狀態：${esc({ ready: "就緒", indexing: "建立索引中", error: "錯誤", empty: "沒有檔案" }[g.status] || g.status)}${g.status_detail ? `（${esc(g.status_detail)}）` : ""}`,
     `${g.page_count} 頁 · ${g.chunk_count} 個段落${g.media?.length ? `（含教學錄音逐字稿）` : ""}`,
     `檢索：BM25 關鍵字${g.embed_model ? ` + 向量（${esc(g.embed_model)}）` : "（未使用向量）"}`,
-    h ? `模型：${esc(h.model)}${h.api_key_env ? "" : "（未偵測到 ANTHROPIC_API_KEY 環境變數）"}` : "",
+    h ? `模型：${esc(h.model)}${h.provider ? `（${esc(h.provider)}）` : ""}${h.api_key_env ? "" : "（未偵測到 API 金鑰環境變數）"}` : "",
     emb?.error ? `向量模型錯誤：${esc(emb.error)}` : "",
   ]
     .filter(Boolean)

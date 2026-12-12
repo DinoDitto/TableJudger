@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -31,6 +32,7 @@ log = logging.getLogger(__name__)
 BETAS = ["server-side-fallback-2026-07-01"]
 
 _client: anthropic.Anthropic | None = None
+_gemini_client = None
 
 
 def client() -> anthropic.Anthropic:
@@ -39,6 +41,57 @@ def client() -> anthropic.Anthropic:
         # 憑證來源依序：ANTHROPIC_API_KEY → ANTHROPIC_AUTH_TOKEN → `ant auth login` 設定檔
         _client = anthropic.Anthropic()
     return _client
+
+
+def _use_gemini() -> bool:
+    if _client is not None:
+        return False
+    if config.PROVIDER == "gemini":
+        return True
+    if config.PROVIDER == "claude":
+        return False
+    if config.MODEL.lower().startswith("gemini"):
+        return True
+    api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    return api_key.startswith(("AIza", "AQ.")) or (not api_key and bool(os.getenv("GEMINI_API_KEY", "").strip()))
+
+
+def _gemini_model() -> str:
+    return config.MODEL if config.MODEL.lower().startswith("gemini") else config.GEMINI_MODEL
+
+
+def active_provider() -> str:
+    return "gemini" if _use_gemini() else "claude"
+
+
+def active_model() -> str:
+    return _gemini_model() if _use_gemini() else config.MODEL
+
+
+def _gemini():
+    global _gemini_client
+    if _gemini_client is None:
+        from google import genai
+
+        key = (os.getenv("ANTHROPIC_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
+        if not key:
+            raise ValueError("尚未設定 API 金鑰：請在 .env 設定 ANTHROPIC_API_KEY。")
+        kwargs = {"vertexai": True, "api_key": key} if os.getenv("TJ_GEMINI_VERTEXAI", "").strip() == "1" else {"api_key": key}
+        _gemini_client = genai.Client(**kwargs)
+    return _gemini_client
+
+
+def _friendly_gemini_error(e: Exception) -> str:
+    code = getattr(e, "code", None)
+    if code in (401, 403):
+        return "Gemini API 金鑰無效或沒有權限。請確認 .env 的 ANTHROPIC_API_KEY。"
+    if code == 404:
+        return f"找不到 Gemini 模型 {_gemini_model()}，請檢查 TJ_GEMINI_MODEL / TJ_MODEL 設定。"
+    if code == 429:
+        return "Gemini API 目前請求太多或額度已達上限，稍等幾秒再試。"
+    if isinstance(code, int) and code >= 500:
+        return f"Gemini API 暫時有問題（{code}），請稍後再試。"
+    return f"Gemini API 錯誤：{e}" if code else f"發生錯誤：{type(e).__name__}: {e}"
 
 
 class TurnError(Exception):
@@ -132,14 +185,15 @@ def _format_match(match: dict | None) -> str:
     return "<對局狀態>\n" + "\n".join(lines) + "\n</對局狀態>\n\n" if lines else ""
 
 
-def _user_content(question: str, house_rules: list[dict], match: dict | None) -> list[dict]:
+def _user_content(question: str, house_rules: list[dict], match: dict | None, context: str | None = None) -> list[dict]:
     content: list[dict] = [_house_block(r) for r in house_rules]
     house_note = (
         f"目前啟用 {len(house_rules)} 條家規，內容見上方「本桌家規」段落。"
         if house_rules
         else "目前沒有啟用的家規。"
     )
-    text = f"{_format_match(match)}<本桌家規>{house_note}</本桌家規>\n\n玩家問題：{question.strip()}"
+    ctx_block = f"<目前觀看畫面>\n{context.strip()}\n</目前觀看畫面>\n\n" if context and context.strip() else ""
+    text = f"{_format_match(match)}{ctx_block}<本桌家規>{house_note}</本桌家規>\n\n玩家問題：{question.strip()}"
     content.append({"type": "text", "text": text})
     return content
 
@@ -212,10 +266,97 @@ def _stream_once(system: str, messages: list) -> Iterator[dict]:
         return stream.get_final_message()
 
 
-def judge_turn(session: Session, game: dict, question: str, match: dict | None = None) -> Iterator[dict]:
+def _gemini_judge_turn(
+    session: Session, game: dict, question: str, match: dict | None, context: str | None = None
+) -> Iterator[dict]:
+    from google.genai import types
+
+    index = get_index(game["id"], store.game_dir(game["id"]))
+    if index is None:
+        yield {"type": "error", "text": "這款遊戲的規則書還沒建立索引。"}
+        return
+
+    house_rules = [r for r in store.list_house_rules(game["id"]) if r.get("enabled")]
+    house_text = "\n".join(f"- [本桌家規 #{r['id']}] {r['text']}" for r in house_rules) or "目前沒有啟用的家規。"
+    ctx_block = f"<目前觀看畫面>\n{context.strip()}\n</目前觀看畫面>\n\n" if context and context.strip() else ""
+    user_text = f"{_format_match(match)}{ctx_block}<本桌家規>\n{house_text}\n</本桌家規>\n\n玩家問題：{question.strip()}"
+    model = _gemini_model()
+    tool = types.Tool(
+        function_declarations=[
+            types.FunctionDeclaration(
+                name="search_rules",
+                description=prompts.SEARCH_TOOL["description"],
+                parameters=types.Schema(
+                    type=types.Type.OBJECT,
+                    properties={"query": types.Schema(type=types.Type.STRING, description="2～5 個規則書關鍵字")},
+                    required=["query"],
+                ),
+            )
+        ]
+    )
+    cfg = types.GenerateContentConfig(
+        system_instruction=prompts.JUDGE_SYSTEM.format(game=game["name"]),
+        tools=[tool],
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+    cited = {f"house:{r['id']}": {"source": f"house:{r['id']}", "title": f"本桌家規 #{r['id']}", "cited_text": r["text"]} for r in house_rules}
+    start_len, finished = len(session.messages), False
+    session.messages.append(types.Content(role="user", parts=[types.Part.from_text(text=user_text)]))
+    try:
+        for _ in range(config.MAX_TOOL_ROUNDS):
+            yield {"type": "checkpoint"}
+            resp = _gemini().models.generate_content(model=model, contents=session.messages, config=cfg)
+            content = resp.candidates[0].content if resp.candidates else None
+            if not content:
+                raise TurnError("Gemini 沒有回傳內容，請再試一次。")
+            parts = content.parts or []
+            for p in parts:
+                if p.text:
+                    yield {"type": "text", "text": p.text}
+            session.messages.append(content)
+            calls = [p.function_call for p in parts if p.function_call]
+            if not calls:
+                if cited:
+                    yield {"type": "cite", "citations": list(cited.values())}
+                finished = True
+                break
+            yield {"type": "status", "text": "查規則書中…"}
+            tool_parts = []
+            for fc in calls:
+                q = (fc.args or {}).get("query", "")
+                if not isinstance(q, str) or not q.strip():
+                    result_text = "查詢關鍵字為空，請提供 2～5 個關鍵字。"
+                else:
+                    hits = index.search(q)
+                    yield {"type": "search", "query": q, "hits": [chunk_title(h) for h in hits]}
+                    for h in hits:
+                        cited.setdefault(chunk_source(h), {"source": chunk_source(h), "title": chunk_title(h), "cited_text": h["text"][:160]})
+                    result_text = "\n\n---\n\n".join(f"[{chunk_title(h)}]\n{h['text']}" for h in hits) or "找不到相關段落。"
+                tool_parts.append(types.Part.from_function_response(name=fc.name or "search_rules", response={"result": result_text}))
+            session.messages.append(types.Content(role="user", parts=tool_parts))
+        else:
+            raise TurnError("查了很多次還是沒有結論，請把問題問得更具體一點。")
+        yield {"type": "done", "stop_reason": "end_turn", "model": model, "truncated": False}
+    except TurnError as e:
+        yield {"type": "error", "text": str(e)}
+    except Exception as e:
+        log.exception("Gemini API call failed")
+        yield {"type": "error", "text": _friendly_gemini_error(e)}
+    finally:
+        session.last_used = time.time()
+        if not finished:
+            del session.messages[start_len:]
+
+
+def judge_turn(
+    session: Session, game: dict, question: str, match: dict | None = None, context: str | None = None
+) -> Iterator[dict]:
     """回答一個規則問題。產生前端事件：
     checkpoint / rollback / status / search / text / cite / done / error
     """
+    if _use_gemini():
+        yield from _gemini_judge_turn(session, game, question, match, context)
+        return
     gdir = store.game_dir(game["id"])
     index = get_index(game["id"], gdir)
     if index is None:
@@ -225,7 +366,7 @@ def judge_turn(session: Session, game: dict, question: str, match: dict | None =
     house_rules = [r for r in store.list_house_rules(game["id"]) if r.get("enabled")]
     system = prompts.JUDGE_SYSTEM.format(game=game["name"])
     start_len = len(session.messages)
-    session.messages.append({"role": "user", "content": _user_content(question, house_rules, match)})
+    session.messages.append({"role": "user", "content": _user_content(question, house_rules, match, context)})
     finished = False
     try:
         final = None
@@ -340,16 +481,34 @@ def generate_tutorial(game: dict) -> dict:
             f"規則書加錄音逐字稿共 {len(fulltext) + len(transcripts)} 字，超過教學生成上限 {config.MAX_FULLTEXT_CHARS} 字。"
             "可以調高 TJ_MAX_FULLTEXT_CHARS，或只上傳基本規則。"
         )
-    content = [{"type": "text", "text": f"<規則書全文>\n{fulltext}\n</規則書全文>"}]
+    parts = [f"<規則書全文>\n{fulltext}\n</規則書全文>"]
     if transcripts:
-        content.append({"type": "text", "text": f"<教學錄音逐字稿>\n{transcripts}\n</教學錄音逐字稿>"})
-    content.append(
-        {
-            "type": "text",
-            "text": "請依照指示產生 5 分鐘教學。"
-            + ("有附教學錄音逐字稿，請照指示參考老師的講法並整理常見問題。" if transcripts else "沒有教學錄音，teacher_tip 與 corrections 留空。"),
-        }
+        parts.append(f"<教學錄音逐字稿>\n{transcripts}\n</教學錄音逐字稿>")
+    parts.append(
+        "請依照指示產生 5 分鐘教學。"
+        + ("有附教學錄音逐字稿，請照指示參考老師的講法並整理常見問題。" if transcripts else "沒有教學錄音，teacher_tip 與 corrections 留空。")
     )
+    if _use_gemini():
+        from google.genai import types
+
+        try:
+            resp = _gemini().models.generate_content(
+                model=_gemini_model(),
+                contents="\n\n".join(parts),
+                config=types.GenerateContentConfig(
+                    system_instruction=prompts.TUTORIAL_SYSTEM.format(game=game["name"]),
+                    response_mime_type="application/json",
+                    response_json_schema=prompts.TUTORIAL_SCHEMA,
+                ),
+            )
+        except Exception as e:
+            raise TurnError(_friendly_gemini_error(e)) from e
+        try:
+            return json.loads((resp.text or "").strip())
+        except json.JSONDecodeError as e:
+            raise TurnError("教學格式解析失敗，請再試一次。") from e
+
+    content = [{"type": "text", "text": p} for p in parts]
     try:
         with client().beta.messages.stream(
             model=config.MODEL,
@@ -383,7 +542,19 @@ def generate_tutorial(game: dict) -> dict:
 
 
 def ocr_page(image_jpeg: bytes, label: str, page_no: int) -> str:
-    """用 Claude 的影像辨識把沒有文字層的規則書頁面（掃描、拍照）轉成文字。"""
+    """用影像辨識把沒有文字層的規則書頁面（掃描、拍照）轉成文字。"""
+    if _use_gemini():
+        from google.genai import types
+
+        try:
+            resp = _gemini().models.generate_content(
+                model=_gemini_model(),
+                contents=[types.Part.from_bytes(data=image_jpeg, mime_type="image/jpeg"), f"這是〈{label}〉第 {page_no} 頁，請轉寫。"],
+                config=types.GenerateContentConfig(system_instruction=prompts.OCR_SYSTEM),
+            )
+        except Exception as e:
+            raise TurnError(_friendly_gemini_error(e)) from e
+        return (resp.text or "").strip()
     try:
         with client().beta.messages.stream(
             model=config.MODEL,
@@ -458,19 +629,50 @@ def _audio_for_refs(game: dict, refs: list[str], before: float = 20, after: floa
     return "\n\n".join(parts)
 
 
-def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
+def explain_stream(game: dict, step: dict, times: int = 1, previous_text: str = "") -> Iterator[dict]:
     refs = step.get("refs", [])
     source = _pages_for_refs(game["id"], refs)
     audio = _audio_for_refs(game, refs)
+    house_rules = [r for r in store.list_house_rules(game["id"]) if r.get("enabled")]
+    house_block = (
+        "<本桌家規>\n" + "\n".join(f"- #{r['id']} {r['text']}" for r in house_rules) + "\n</本桌家規>\n\n"
+        if house_rules
+        else ""
+    )
+    prev_block = (
+        f"<上一次換個說法的內容>\n{previous_text.strip()}\n</上一次換個說法的內容>\n\n"
+        if previous_text and previous_text.strip()
+        else ""
+    )
     ask = "玩家說聽不懂，請換個更白話的方式重新講一次。"
     if times > 1:
-        ask = f"玩家已經第 {times} 次說聽不懂了，請講得更簡單、更短，換一個完全不同的比喻。"
+        ask = f"玩家已經第 {times} 次說聽不懂了，請講得更簡單、更短，換一個完全不同的比喻，不要重複上一次的講法。"
     tip = f"老師的講法：{step['teacher_tip']}\n" if step.get("teacher_tip") else ""
+    extra = f"細節摘要：{step['extra']}\n" if step.get("extra") else ""
     content = (
         (f"<規則書原文>\n{source}\n</規則書原文>\n\n" if source else "")
         + (f"<教學錄音片段>\n{audio}\n</教學錄音片段>\n\n" if audio else "")
-        + f"<教學步驟>\n標題：{step.get('title', '')}\n講稿：{step.get('say', '')}\n{tip}</教學步驟>\n\n{ask}"
+        + house_block
+        + prev_block
+        + f"<教學步驟>\n標題：{step.get('title', '')}\n講稿：{step.get('say', '')}\n{extra}{tip}</教學步驟>\n\n{ask}"
     )
+    if _use_gemini():
+        from google.genai import types
+
+        try:
+            stream = _gemini().models.generate_content_stream(
+                model=_gemini_model(),
+                contents=content,
+                config=types.GenerateContentConfig(system_instruction=prompts.EXPLAIN_SYSTEM.format(game=game["name"])),
+            )
+            for chunk in stream:
+                if chunk.text:
+                    yield {"type": "text", "text": chunk.text}
+            yield {"type": "done"}
+        except Exception as e:
+            log.exception("Gemini explain failed")
+            yield {"type": "error", "text": _friendly_gemini_error(e)}
+        return
     try:
         with client().beta.messages.stream(
             model=config.MODEL,

@@ -75,10 +75,19 @@ TUTORIAL_SYSTEM = """\
 ## 對局常見問題 faq
 列出 5 到 8 個玩家開打後最可能問的規則問題。有錄音時，優先採用錄音中玩家真的問過、搞錯或爭論過的情況。question 用玩家口吻、不超過 20 字；answer 依規則書回答，1 到 2 句；refs 附依據。規則書沒寫清楚的，answer 要說「規則書沒有寫到」並建議大家先約定好。
 
-## 卡牌名稱 terms
-列出這款遊戲裡有名字的卡牌（沒有卡牌的遊戲就列重要的配件、資源或行動名稱），最多 20 個。介面會把這些名字在教學和裁判回答裡上色，讓玩家一眼認出是哪張卡。
+## 卡牌與核心配件 terms（以及開局先修介紹 card_intro）
+列出這款遊戲裡有名字的卡牌（沒有卡牌的遊戲就列重要的配件、資源或行動名稱），上限 20 個、聚焦開局前新手必知的核心項目。介面會把這些名字在教學和裁判回答裡上色，點一下還能看功能說明，並用於可選的「開局前卡牌先修介紹」。
 - name 用規則書上的正式名稱；aliases 放規則書或錄音裡常見的其他叫法（例如省略「卡」字的簡稱），每個至少 2 個字，沒有就給空陣列。簡稱如果也是一般用語（例如「拆除」也是動詞），就不要放進 aliases，免得把一般句子也上色。
 - color：規則書文字寫到卡片顏色時，選最接近的；沒寫就依作用分色，同一類作用同一色，不同類盡量不同色。例如會讓人出局或扣分的危險卡用 red、保命或防禦用 green、攻擊或影響別人用 orange、取消或反制用 purple、查看情報用 pink、跳過或移動用 blue；沒有特別作用的一般卡用 gray。
+- category：簡短分類名（例如「危險牌」「保命牌」「攻擊與干擾」「情報與操作」「基本配件」），全遊戲控制在 2 到 5 類。
+- brief：用白話一句話講核心功能，15 到 35 字，不要照抄長段規則；規則書沒寫功能就留空字串。
+- timing：什麼時候可以打出或使用（例如「自己回合打出」「隨時可打斷別人」「抽到立刻觸發」），不超過 15 字；沒有特別限定就留空字串。
+- refs：這張卡或配件在規則書中的頁碼依據（格式同下）。
+- card_intro：給「開局前先修介紹」用的總覽。label 寫「卡牌」（沒有卡牌的遊戲改寫「核心配件」或「行動板塊」）；say 用 3 到 5 句口語先幫新手建立各類牌／配件的大致功能印象，不要逐張念完；key_points 寫 2 到 4 個不超過 15 字的分類重點；refs 附頁碼依據。
+
+## 開局設置核對清單 setup_checklist 與人數差異 player_count_notes
+- setup_checklist：把第 2 步「遊戲準備」拆成 3 到 6 條可直接邊擺桌子邊打勾的短動作（每條不超過 25 字），依實際擺設順序排列。
+- player_count_notes：如果規則書有「不同玩家人數設置不同」的規定（例如 2 人、3 人、4 人、5 人各自放幾張牌或發幾張），逐項列出 players（如「2 人」「3–4 人」）與 note（簡短差異說明）；規則書沒有依人數區分就給空陣列。
 
 寫作要求：
 - say 是要念出來的口語講稿，3 到 6 句，像朋友在桌邊解說，不要照抄規則書。
@@ -141,20 +150,65 @@ TUTORIAL_SCHEMA = {
         },
         "terms": {
             "type": "array",
-            "description": "遊戲裡有名字的卡牌（或重要配件），介面用來替名字上色",
+            "description": "遊戲裡有名字的卡牌（或重要配件），用於卡名上色、開局先修介紹與小抄速查",
             "items": {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string"},
                     "aliases": {"type": "array", "items": {"type": "string"}},
                     "color": {"type": "string", "enum": TERM_COLORS},
+                    "category": {"type": "string", "description": "功能分類，全遊戲 2–5 類"},
+                    "brief": {"type": "string", "description": "一句話白話功能說明（15–35 字）"},
+                    "timing": {"type": "string", "description": "使用時機（15 字內，無特別限定留空）"},
+                    "refs": {"type": "array", "items": {"type": "string"}},
                 },
-                "required": ["name", "aliases", "color"],
+                "required": ["name", "aliases", "color", "category", "brief", "timing", "refs"],
+                "additionalProperties": False,
+            },
+        },
+        "card_intro": {
+            "type": "object",
+            "description": "開局前可選的卡牌／配件功能先修總覽",
+            "properties": {
+                "label": {"type": "string", "description": "例如「卡牌」「核心配件」「行動板塊」"},
+                "say": {"type": "string", "description": "3–5 句口語總覽各類牌／配件的大致作用"},
+                "key_points": {"type": "array", "items": {"type": "string"}},
+                "refs": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["label", "say", "key_points", "refs"],
+            "additionalProperties": False,
+        },
+        "setup_checklist": {
+            "type": "array",
+            "description": "開局準備的可勾選步驟清單（3–6 條）",
+            "items": {"type": "string"},
+        },
+        "player_count_notes": {
+            "type": "array",
+            "description": "依玩家人數變動的設置差異；無差異則空陣列",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "players": {"type": "string"},
+                    "note": {"type": "string"},
+                },
+                "required": ["players", "note"],
                 "additionalProperties": False,
             },
         },
     },
-    "required": ["summary", "players", "play_time", "steps", "faq", "corrections", "terms"],
+    "required": [
+        "summary",
+        "players",
+        "play_time",
+        "steps",
+        "faq",
+        "corrections",
+        "terms",
+        "card_intro",
+        "setup_checklist",
+        "player_count_notes",
+    ],
     "additionalProperties": False,
 }
 
@@ -172,5 +226,5 @@ OCR_SYSTEM = """\
 EXPLAIN_SYSTEM = """\
 你是 TableJudger 的教學員，正在教新手玩《{game}》。玩家對其中一個教學步驟說「聽不懂」。
 請換一個更白話的方式重新講一次：用生活化的比喻或這款遊戲的具體例子（例如「假設你手上有…」），3 到 5 句口語，會被語音念出來，所以不要用清單或符號。
-只根據提供的規則書原文，不要補充原文沒有的規則。如果附有老師的講法或教學錄音片段，可以借用老師的比喻，但規則內容以規則書原文為準（錄音是語音辨識，名稱有錯字時照規則書的寫法）。直接開始講，不要說「好的」之類的開場白。
+只根據提供的規則書原文，不要補充原文沒有的規則。如果附有「本桌家規」，家規優先於原規則，重講時要一併提醒並以家規為準。如果附有「上一次換個說法的內容」，請務必換一個完全不同的生活比喻或例子，不要重複原本的說法。如果附有老師的講法或教學錄音片段，可以借用老師的比喻，但規則內容以規則書原文為準（錄音是語音辨識，名稱有錯字時照規則書的寫法）。直接開始講，不要說「好的」之類的開場白。
 """

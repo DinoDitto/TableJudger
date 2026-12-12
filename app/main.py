@@ -66,8 +66,11 @@ def index():
 @app.get("/api/health")
 def health():
     return {
-        "model": config.MODEL,
-        "api_key_env": bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN")),
+        "provider": llm.active_provider(),
+        "model": llm.active_model(),
+        "api_key_env": bool(
+            os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN") or os.getenv("GEMINI_API_KEY")
+        ),
         "embedding": Embedder.status(),
     }
 
@@ -257,15 +260,31 @@ def regenerate_tutorial(game_id: str):
 class ExplainReq(BaseModel):
     step: int
     times: int = 1
+    previous_text: str = ""
 
 
 @app.post("/api/games/{game_id}/tutorial/explain")
 def explain(game_id: str, req: ExplainReq):
     game = _game_or_404(game_id)
-    steps = (store.get_tutorial(game_id).get("data") or {}).get("steps") or []
+    data = store.get_tutorial(game_id).get("data") or {}
+    if req.step == -1:
+        intro = data.get("card_intro") or {}
+        terms = [t for t in (data.get("terms") or []) if t.get("brief")]
+        if not intro.get("say") and not terms:
+            raise HTTPException(400, "沒有卡牌先修介紹內容")
+        label = intro.get("label") or "卡牌與核心配件"
+        summary_lines = [f"- {t['name']}（{t.get('category', '')}）：{t['brief']}" for t in terms[:12]]
+        step_obj = {
+            "title": f"認識{label}功能",
+            "say": intro.get("say") or "先快速認識這款遊戲裡的主要卡牌與配件功能。",
+            "extra": "\n".join(summary_lines),
+            "refs": intro.get("refs") or [r for t in terms[:8] for r in (t.get("refs") or [])],
+        }
+        return _sse(llm.explain_stream(game, step_obj, req.times, req.previous_text))
+    steps = data.get("steps") or []
     if not 0 <= req.step < len(steps):
         raise HTTPException(400, "沒有這個步驟")
-    return _sse(llm.explain_stream(game, steps[req.step], req.times))
+    return _sse(llm.explain_stream(game, steps[req.step], req.times, req.previous_text))
 
 
 # ------------------------------------------------------------------ 裁判問答
@@ -293,6 +312,7 @@ class ChatReq(BaseModel):
     question: str
     session_id: str | None = None
     match: dict | None = None
+    context: str | None = None
 
 
 @app.post("/api/chat")
@@ -309,7 +329,7 @@ def chat(req: ChatReq):
     def events():
         try:
             yield {"type": "session", "session_id": sid}
-            yield from llm.judge_turn(session, game, req.question, req.match)
+            yield from llm.judge_turn(session, game, req.question, req.match, req.context)
         finally:
             session.lock.release()
 
