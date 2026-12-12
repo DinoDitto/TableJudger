@@ -75,6 +75,11 @@ TUTORIAL_SYSTEM = """\
 ## 對局常見問題 faq
 列出 5 到 8 個玩家開打後最可能問的規則問題。有錄音時，優先採用錄音中玩家真的問過、搞錯或爭論過的情況。question 用玩家口吻、不超過 20 字；answer 依規則書回答，1 到 2 句；refs 附依據。規則書沒寫清楚的，answer 要說「規則書沒有寫到」並建議大家先約定好。
 
+## 卡牌名稱 terms
+列出這款遊戲裡有名字的卡牌（沒有卡牌的遊戲就列重要的配件、資源或行動名稱），最多 20 個。介面會把這些名字在教學和裁判回答裡上色，讓玩家一眼認出是哪張卡。
+- name 用規則書上的正式名稱；aliases 放規則書或錄音裡常見的其他叫法（例如省略「卡」字的簡稱），每個至少 2 個字，沒有就給空陣列。簡稱如果也是一般用語（例如「拆除」也是動詞），就不要放進 aliases，免得把一般句子也上色。
+- color：規則書文字寫到卡片顏色時，選最接近的；沒寫就依作用分色，同一類作用同一色，不同類盡量不同色。例如會讓人出局或扣分的危險卡用 red、保命或防禦用 green、攻擊或影響別人用 orange、取消或反制用 purple、查看情報用 pink、跳過或移動用 blue；沒有特別作用的一般卡用 gray。
+
 寫作要求：
 - say 是要念出來的口語講稿，3 到 6 句，像朋友在桌邊解說，不要照抄規則書。
 - key_points 是畫面上顯示的大字重點，2 到 4 個，每個不超過 15 個字。
@@ -82,6 +87,9 @@ TUTORIAL_SYSTEM = """\
 - 規則書沒提到的東西不要自己補；如果某一步規則書沒寫，就在 say 裡說明。
 - 全部用繁體中文。
 """
+
+# 卡牌名稱可用的顏色；前端 style.css 的 .term.c-* 有對應的深淺色版本
+TERM_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "gray"]
 
 TUTORIAL_SCHEMA = {
     "type": "object",
@@ -131,8 +139,22 @@ TUTORIAL_SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        "terms": {
+            "type": "array",
+            "description": "遊戲裡有名字的卡牌（或重要配件），介面用來替名字上色",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "aliases": {"type": "array", "items": {"type": "string"}},
+                    "color": {"type": "string", "enum": TERM_COLORS},
+                },
+                "required": ["name", "aliases", "color"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["summary", "players", "play_time", "steps", "faq", "corrections"],
+    "required": ["summary", "players", "play_time", "steps", "faq", "corrections", "terms"],
     "additionalProperties": False,
 }
 

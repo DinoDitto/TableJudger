@@ -76,30 +76,68 @@ async function sse(path, body, onEvent) {
 }
 
 /* ============================== 小工具 ============================== */
+/** 讓螢幕閱讀器念出訊息（先清空再填，同一句話重複也會念）。 */
+function announce(msg) {
+  const el = $("#sr-live");
+  el.textContent = "";
+  requestAnimationFrame(() => (el.textContent = msg));
+}
+
 let toastTimer;
 function toast(msg, ms = 2800) {
   const el = $("#toast");
   el.textContent = msg;
   el.hidden = false;
+  announce(msg);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (el.hidden = true), ms);
 }
 
+/** 在表單裡顯示錯誤訊息；msg 為空就收起來。 */
+function formError(form, msg = "") {
+  const el = $(".form-error", form);
+  if (!el) return msg && toast(msg);
+  el.textContent = msg;
+  el.hidden = !msg;
+}
+
+const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let sheetOpener = null;
 function openSheet(html) {
   const sheet = $("#sheet");
+  if (sheet.hidden) sheetOpener = document.activeElement;
   sheet.innerHTML = html;
+  const title = $("h2", sheet);
+  if (title) {
+    title.id = "sheet-title";
+    sheet.setAttribute("aria-labelledby", "sheet-title");
+  } else sheet.removeAttribute("aria-labelledby");
   sheet.hidden = false;
   $("#sheet-backdrop").hidden = false;
+  // 面板打開時，後面的畫面不能被點到或用 Tab 走到
+  $$(".view").forEach((v) => (v.inert = true));
   $$("[data-close]", sheet).forEach((b) => (b.onclick = closeSheet));
+  // 聚焦面板本身而不是輸入框，手機才不會一打開就跳出鍵盤
+  sheet.tabIndex = -1;
+  sheet.focus({ preventScroll: true });
   return sheet;
 }
 function closeSheet() {
-  $$("audio", $("#sheet")).forEach((a) => a.pause());
-  $("#sheet").hidden = true;
+  const sheet = $("#sheet");
+  if (sheet.hidden) return;
+  $$("audio", sheet).forEach((a) => a.pause());
+  sheet.hidden = true;
   $("#sheet-backdrop").hidden = true;
-  $("#sheet").innerHTML = "";
+  sheet.innerHTML = "";
+  $$(".view").forEach((v) => (v.inert = false));
+  if (sheetOpener?.isConnected) sheetOpener.focus({ preventScroll: true });
+  sheetOpener = null;
 }
 $("#sheet-backdrop").onclick = closeSheet;
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#sheet").hidden) closeSheet();
+});
 
 function schedule(fn, ms) {
   clearTimeout(state.timer);
@@ -203,8 +241,7 @@ function bindHold(btn, onText) {
     btn.classList.remove("listening");
     if (Listen.active) Listen.stop();
   };
-  btn.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
+  const begin = () => {
     if (Listen.active) return;
     btn.classList.add("listening");
     Listen.start((text) => {
@@ -212,10 +249,31 @@ function bindHold(btn, onText) {
       if (text) onText(text);
       else toast("沒聽到聲音，再試一次");
     });
+  };
+  btn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (Listen.active) return;
+    // 手指或滑鼠移出按鈕再放開，仍算放開（不會卡在聆聽中）
+    btn.setPointerCapture?.(e.pointerId);
+    begin();
   });
   btn.addEventListener("pointerup", end);
   btn.addEventListener("pointercancel", end);
+  btn.addEventListener("lostpointercapture", end);
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  // 鍵盤：按住空白鍵或 Enter 說話，放開送出
+  const isHoldKey = (e) => e.key === " " || e.key === "Enter";
+  btn.addEventListener("keydown", (e) => {
+    if (!isHoldKey(e)) return;
+    e.preventDefault();
+    if (!e.repeat) begin();
+  });
+  btn.addEventListener("keyup", (e) => {
+    if (!isHoldKey(e)) return;
+    e.preventDefault();
+    end();
+  });
+  btn.addEventListener("blur", end);
 }
 
 /** 點一下麥克風：把說的話填進指定輸入框。 */
@@ -229,6 +287,81 @@ document.addEventListener("click", (e) => {
     if (text && target) target.value = (target.value ? target.value + " " : "") + text;
   });
 });
+
+/* ============================== 深淺色 ============================== */
+const THEME_LABEL = { auto: "自動", light: "淺色", dark: "深色" };
+const THEME_ICON = {
+  auto: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 4a8 8 0 010 16z" fill="currentColor" /></svg>`,
+  light: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>`,
+  dark: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 019.5 4a8 8 0 1010.5 10.5z" /></svg>`,
+};
+/** 套用目前的外觀設定（tjTheme 定義在 index.html 的 <head>），並更新首頁右上角的按鈕。 */
+function renderTheme() {
+  const pref = window.tjTheme();
+  const btn = $("#btn-theme");
+  btn.innerHTML = `${THEME_ICON[pref]}<span>${THEME_LABEL[pref]}</span>`;
+  btn.setAttribute("aria-label", `外觀：${THEME_LABEL[pref]}，點一下切換`);
+}
+$("#btn-theme").onclick = () => {
+  const order = ["auto", "light", "dark"];
+  const next = order[(order.indexOf(window.tjTheme()) + 1) % order.length];
+  localStorage.setItem("tj.theme", next);
+  renderTheme();
+  const now = document.documentElement.dataset.theme === "light" ? "淺色" : "深色";
+  toast(next === "auto" ? `外觀：跟著手機設定（現在是${now}）` : `外觀：${THEME_LABEL[next]}`);
+};
+// 選「自動」時，手機切換深淺色（例如日落自動切換）畫面跟著變
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", renderTheme);
+renderTheme();
+
+/* ============================== 卡牌名稱上色 ============================== */
+// 卡名清單來自 5 分鐘教學（AI 依規則書整理，每張卡一個顏色），所以任何遊戲都適用
+const TERM_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "gray"];
+let termMatcher = null; // { re, color: Map<名稱, 顏色> }
+
+function buildTerms() {
+  const color = new Map();
+  for (const t of state.tutorial?.data?.terms || []) {
+    const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
+    for (const n of [t.name, ...(t.aliases || [])]) {
+      const s = String(n || "").trim();
+      if (s.length >= 2 && !color.has(s)) color.set(s, c);
+    }
+  }
+  if (!color.size) return (termMatcher = null);
+  // 長的先比對：「爆炸小小兵卡」優先於「爆炸小小兵」
+  const names = [...color.keys()].sort((a, b) => b.length - a.length).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  termMatcher = { re: new RegExp(names.join("|"), "g"), color };
+}
+
+/** 把 root 裡文字中的卡名包成有顏色的 <span>。只動文字，不碰按鈕、輸入框和已上色的字；重複呼叫沒有副作用。 */
+function highlightTerms(root) {
+  if (!termMatcher || !root) return;
+  const { re, color } = termMatcher;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement?.closest("button, input, textarea, .term, .trail") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const hits = [];
+  for (let n; (n = walker.nextNode()); ) {
+    re.lastIndex = 0;
+    if (re.test(n.data)) hits.push(n);
+  }
+  for (const n of hits) {
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    n.data.replace(re, (m, at) => {
+      frag.append(n.data.slice(last, at));
+      const span = document.createElement("span");
+      span.className = `term c-${color.get(m)}`;
+      span.textContent = m;
+      frag.append(span);
+      last = at + m.length;
+      return m;
+    });
+    frag.append(n.data.slice(last));
+    n.replaceWith(frag);
+  }
+}
 
 /* ============================== 路由 ============================== */
 function route() {
@@ -282,12 +415,13 @@ $("#new-game").onsubmit = async (e) => {
   const btn = $("button[type=submit]", form);
   btn.disabled = true;
   btn.textContent = "上傳中…";
+  formError(form);
   try {
     const g = await api("/api/games", { method: "POST", body: uploadData(form) });
     form.reset();
     location.hash = `#/g/${g.id}/teach`;
   } catch (err) {
-    toast(err.message);
+    formError(form, err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = "上傳並讀取規則書";
@@ -317,6 +451,7 @@ async function openGame(id, tab) {
       match: loadMatch(id),
       houseRules: [],
     });
+    buildTerms();
     $("#thread").innerHTML = EMPTY_THREAD;
     $("#game-name").textContent = game.name;
     $("#house-export").href = `/api/games/${id}/house_rules/export`;
@@ -336,7 +471,12 @@ function setTab(tab) {
   state.tab = tab;
   history.replaceState(null, "", `#/g/${state.game.id}/${tab}`);
   for (const t of ["teach", "judge", "house", "book"]) $(`#tab-${t}`).hidden = t !== tab;
-  $$(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  $$(".tabbar button").forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
   $("#composer").hidden = !(tab === "judge" || tab === "teach");
   if (tab === "teach") renderTeach();
   if (tab === "house") renderHouse();
@@ -356,9 +496,19 @@ async function tick() {
     if (state.game?.id !== id) return;
     const tutorialChanged = !state.tutorial || state.tutorial.status !== t.status || state.tutorial.updated_at !== t.updated_at;
     const statusChanged = state.game.status !== g.status || state.game.status_detail !== g.status_detail;
+    // 只播報「讀取完成／失敗、教學好了」這種轉折，不念每一次進度
+    if (state.game.status === "indexing" && g.status === "ready") announce("規則書讀取完成，可以開始了");
+    if (state.game.status !== "error" && g.status === "error") announce("讀取規則書失敗：" + (g.error || ""));
+    if (state.tutorial?.status === "generating" && t.status === "ready") announce("五分鐘教學準備好了");
     state.game = g;
     state.tutorial = t;
-    if (tutorialChanged) renderChips();
+    if (tutorialChanged) {
+      buildTerms();
+      renderChips();
+      // 教學（卡名清單）晚一步到時，已經顯示的回答和家規也補上顏色
+      highlightTerms($("#thread"));
+      highlightTerms($("#house-list"));
+    }
     renderStatus();
     if (state.tab === "teach" && (tutorialChanged || statusChanged)) renderTeach();
     if (state.tab === "book" && statusChanged) renderBook();
@@ -436,16 +586,16 @@ function openMatchSheet(focusEntry = false) {
     <h2>對局紀錄</h2>
     <p class="muted">記下每一步，問「我的上一步有做錯嗎？」時，AI 會拿紀錄對照規則檢查。</p>
     <label class="field"><span>玩家（依座位順序，用逗號或空白分隔）</span>
-      <input id="m-players" value="${esc(m.players.join("、"))}" placeholder="例如：小明、小華、阿美" /></label>
+      <input id="m-players" autocomplete="off" value="${esc(m.players.join("、"))}" placeholder="例如：小明、小華、阿美" /></label>
     <div class="row-gap">
       <button class="btn primary" id="m-next">下一位</button>
       <button class="btn ghost" id="m-reset">新的一局</button>
     </div>
     <h3 style="margin-top:1rem" id="m-who"></h3>
     <div class="input-row">
-      <input id="m-entry" placeholder="例如：移動 2 步，拿了紅色牌" autocomplete="off" />
+      <input id="m-entry" placeholder="例如：移動 2 步，拿了紅色牌" aria-label="這一步做了什麼" autocomplete="off" enterkeyhint="done" />
       <button type="button" class="icon-btn" data-mic-target="#m-entry" aria-label="用說的">
-        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
       <button class="btn" id="m-add">記錄</button>
     </div>
     <div class="log-list" id="m-log"></div>
@@ -457,7 +607,7 @@ function openMatchSheet(focusEntry = false) {
       m.log
         .map(
           (e, i) => `<div class="log-item"><span>第 ${e.round} 回合 ${esc(e.player)}：${esc(e.text)}</span>
-          <button class="icon-btn" data-del="${i}" aria-label="刪除"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`
+          <button class="icon-btn" data-del="${i}" aria-label="刪除"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`
         )
         .reverse()
         .join("") || `<p class="muted">還沒有紀錄。</p>`;
@@ -724,17 +874,18 @@ function renderCard(card) {
     else if (card.feedback === "wrong") html += `<div class="confirmed" style="color:var(--house)">已標記判錯並處理</div>`;
     html += `<div class="answer-actions">
       ${card.feedback ? "" : `<button class="btn" data-act="ok">OK，照這樣玩</button><button class="btn danger-ghost" data-act="wrong">判錯了</button>`}
-      <button class="btn say" data-act="say" aria-label="念出來"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 010 7"/></svg></button>
+      <button class="btn say" data-act="say" aria-label="念出來"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 010 7"/></svg></button>
     </div>`;
   }
   card.el.innerHTML = html;
+  highlightTerms(card.el);
 
   $$(".cite", card.el).forEach(
     (b) =>
       (b.onclick = () => {
         const src = $(`[data-src="${b.dataset.cite}"]`, card.el);
         if (!src) return;
-        src.scrollIntoView({ behavior: "smooth", block: "center" });
+        src.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "center" });
         src.classList.remove("flash");
         void src.offsetWidth;
         src.classList.add("flash");
@@ -798,15 +949,15 @@ function openWrongSheet(card) {
     <p class="muted">你們是最終決策者。選一種處理方式：</p>
     <div class="option">
       <strong>請 AI 重新查證</strong>
-      <textarea id="w-reason" rows="2" placeholder="（選填）哪裡不對？例如：規則書說要先移動才能交易"></textarea>
+      <textarea id="w-reason" rows="2" aria-label="哪裡不對（選填）" placeholder="（選填）哪裡不對？例如：這張卡應該可以在別人回合打出"></textarea>
       <button class="btn primary block" id="w-recheck">重新查證</button>
     </div>
     <div class="option">
       <strong>我們知道正確規則 → 存成家規</strong>
       <div class="input-row">
-        <textarea id="w-rule" rows="2" placeholder="輸入正確的規則，之後 AI 會以這條為準"></textarea>
+        <textarea id="w-rule" rows="2" aria-label="正確的規則" placeholder="輸入正確的規則，之後 AI 會以這條為準"></textarea>
         <button type="button" class="icon-btn" data-mic-target="#w-rule" aria-label="用說的">
-          <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
       </div>
       <button class="btn house block" id="w-save">存成家規</button>
     </div>
@@ -845,9 +996,9 @@ function openSaveHouseSheet(card, prefill, source) {
     <h2>存成本桌約定</h2>
     <p class="muted">規則書沒寫到的情況，大家講好怎麼玩，之後 AI 就照這條判。</p>
     <div class="input-row">
-      <textarea id="h-text" rows="3">${esc(prefill)}</textarea>
+      <textarea id="h-text" rows="3" aria-label="約定內容">${esc(prefill)}</textarea>
       <button type="button" class="icon-btn" data-mic-target="#h-text" aria-label="用說的">
-        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
     </div>
     <div class="row-gap"><button class="btn house" id="h-save">存成家規</button><button class="btn ghost" data-close>取消</button></div>`);
   $("#h-save", sheet).onclick = async () => {
@@ -944,6 +1095,7 @@ function renderTeach() {
   $("#st-regen").onclick = () => confirm("重新產生 5 分鐘教學？") && regenerateTutorial();
   $$(".ref-chip", body).forEach((b) => (b.onclick = () => showRef(b.dataset.ref)));
   $$("[data-faq-ask]", body).forEach((b) => (b.onclick = () => ask(b.dataset.faqAsk)));
+  highlightTerms(body);
 }
 
 const AUDIO_REF = /^(.+?)\s*(\d{1,2}(?::\d{2}){1,2})\s*$/;
@@ -1061,7 +1213,7 @@ async function openTranscript(media, at = 0) {
     <audio id="tr-audio" controls preload="metadata" src="${base}"></audio>
     <p class="muted">語音自動轉寫，可能有錯字。點一句話從那裡播放。</p>
     <div class="transcript">${tr.segments
-      .map((s, i) => `<div class="seg" data-i="${i}" data-t="${s.start}"><span class="ts">${fmtTime(s.start)}</span>${esc(s.text)}</div>`)
+      .map((s, i) => `<button type="button" class="seg" data-i="${i}" data-t="${s.start}"><span class="ts">${fmtTime(s.start)}</span>${esc(s.text)}</button>`)
       .join("")}</div>
     <div class="close-row"><button class="btn block" data-close>關閉</button></div>`);
   const audio = $("#tr-audio", sheet);
@@ -1073,15 +1225,22 @@ async function openTranscript(media, at = 0) {
     segs.forEach((el) => el.classList.toggle("active", el === cur));
     return cur;
   };
+  // 錄音的長度資訊還沒載入前就點句子，要等載入後再跳過去（不能被初始位置蓋掉）
+  let seekTo = at;
+  const seek = (t) => {
+    seekTo = t;
+    if (audio.readyState >= 1) audio.currentTime = t;
+  };
   segs.forEach(
     (el) =>
       (el.onclick = () => {
-        audio.currentTime = +el.dataset.t;
+        seek(+el.dataset.t);
+        mark(+el.dataset.t);
         audio.play().catch(() => {});
       })
   );
   audio.ontimeupdate = () => mark(audio.currentTime);
-  audio.onloadedmetadata = () => (audio.currentTime = at);
+  audio.onloadedmetadata = () => (audio.currentTime = seekTo);
   mark(at, 1)?.scrollIntoView({ block: "center" });
 }
 
@@ -1155,6 +1314,7 @@ function renderHouse() {
         loadHouseRules();
       })
   );
+  highlightTerms(list);
   const fb = state.game.feedback || { ok: 0, wrong: 0 };
   $("#feedback-stats").textContent = `判定回饋：OK ${fb.ok} 次 · 判錯 ${fb.wrong} 次`;
 }
@@ -1211,21 +1371,28 @@ async function renderBook() {
 
 $("#add-files").onsubmit = async (e) => {
   e.preventDefault();
-  const btn = $("button", e.target);
+  const form = e.target;
+  const btn = $("button[type=submit]", form);
+  const label = btn.textContent;
   btn.disabled = true;
+  btn.textContent = "上傳中…";
+  formError(form);
   try {
-    state.game = await api(`/api/games/${state.game.id}/files`, { method: "POST", body: uploadData(e.target) });
-    e.target.reset();
+    state.game = await api(`/api/games/${state.game.id}/files`, { method: "POST", body: uploadData(form) });
+    form.reset();
     toast("已加入，正在重建索引");
     renderBook();
     renderStatus();
     tick();
   } catch (err) {
-    toast(err.message);
+    formError(form, err.message);
   } finally {
     btn.disabled = false;
+    btn.textContent = label;
   }
 };
+// 使用者重新選檔或改名稱時，把上次的錯誤訊息收起來
+$$("#new-game, #add-files").forEach((f) => f.addEventListener("change", () => formError(f)));
 
 $("#search-test").onsubmit = async (e) => {
   e.preventDefault();

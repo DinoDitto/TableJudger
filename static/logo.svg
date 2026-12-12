@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>TableJudger</title>
+  <defs>
+    <linearGradient id="tj-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3cc4a6" />
+      <stop offset="1" stop-color="#0d7f69" />
+    </linearGradient>
+  </defs>
+  <!-- 桌布綠圓角方塊：像一片遊戲板塊 -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#tj-tile)" />
+  <!-- 白色棋子（meeple）：桌遊 -->
+  <path transform="translate(29 34) scale(.92) translate(-32 -32)" fill="#fff"
+    d="M32 13a7 7 0 0 1 7 7c0 2.3-1.1 4.3-2.8 5.6c4.6 .8 9.8 2.4 11.3 4.6c1.2 1.8-.4 3.6-3 3.9c-2.4 .3-5 .2-6.6 .4c1.2 4.2 4.8 8.9 6.3 12.4c.8 1.9-.3 3.1-2.3 3.1h-5.6c-1.6 0-2.6-.9-3.1-2.4l-1.2-3.6l-1.2 3.6c-.5 1.5-1.5 2.4-3.1 2.4h-5.6c-2 0-3.1-1.2-2.3-3.1c1.5-3.5 5.1-8.2 6.3-12.4c-1.6-.2-4.2-.1-6.6-.4c-2.6-.3-4.2-2.1-3-3.9c1.5-2.2 6.7-3.8 11.3-4.6c-1.7-1.3-2.8-3.3-2.8-5.6a7 7 0 0 1 7-7z" />
+  <!-- 琥珀色勾勾徽章：裁判的判定 -->
+  <circle cx="48" cy="16" r="10" fill="#ffb547" stroke="#24a287" stroke-width="3" />
+  <path d="M43.5 16.2l3.2 3.2l5.8-6.4" fill="none" stroke="#2a1700" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

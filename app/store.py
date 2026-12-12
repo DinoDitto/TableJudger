@@ -31,16 +31,27 @@ def _now() -> float:
     return round(time.time(), 3)
 
 
+def _retry(fn, tries: int = 20, delay: float = 0.02):
+    """Windows：背景索引在替換 meta.json 的同時網頁剛好在讀，open／replace 會短暫 PermissionError，稍等重試。"""
+    for i in range(tries):
+        try:
+            return fn()
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(delay)
+
+
 def _read(path: Path, default):
     if not path.exists():
         return default
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(_retry(lambda: path.read_text(encoding="utf-8")))
 
 
 def _write(path: Path, data) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    _retry(lambda: tmp.replace(path))
 
 
 def game_dir(game_id: str) -> Path:

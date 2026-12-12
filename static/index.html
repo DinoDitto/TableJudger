@@ -2,17 +2,39 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0d0f14" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <!-- 深淺色：theme-color（手機狀態列顏色）由下面的小腳本跟著目前主題改 -->
+  <meta name="theme-color" content="#15110d" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    /* 畫面出現前先決定深淺色，開頁時才不會先閃一下另一種顏色。
+       tj.theme：auto（跟隨手機設定）、light、dark */
+    window.tjTheme = function () {
+      var pref = "auto";
+      try { pref = localStorage.getItem("tj.theme") || "auto"; } catch (e) {}
+      var light = pref === "light" || (pref === "auto" && matchMedia("(prefers-color-scheme: light)").matches);
+      document.documentElement.dataset.theme = light ? "light" : "dark";
+      document.querySelector('meta[name="theme-color"]').content = light ? "#f4ede1" : "#15110d";
+      return pref;
+    };
+    tjTheme();
+  </script>
   <title>TableJudger</title>
+  <!-- 圓體字（昭源圓體）：Google Fonts 依用到的字切片載入，不會一次下載整套中文字型 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chiron+GoRound+TC:wght@400..900&display=swap" />
   <link rel="stylesheet" href="/static/style.css" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%235aa9ff'/%3E%3Cpath d='M7 7h10M12 7v11M8 18h8' stroke='%23061223' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="icon" href="/static/logo.svg" type="image/svg+xml" />
+  <!-- 加到手機主畫面時的圖示（iOS 不吃 SVG） -->
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
 </head>
 <body>
   <!-- ===================== 首頁：遊戲清單 ===================== -->
   <section id="view-home" class="view">
     <header class="home-head">
-      <h1>TableJudger</h1>
+      <button id="btn-theme" class="theme-btn" type="button"></button>
+      <h1 class="brand"><img class="brand-mark" src="/static/logo.svg" alt="" width="52" height="52" /><span>Table<span class="brand-accent">Judger</span></span></h1>
       <p class="tagline">讀懂你手上的規則書，對局中即時回答。</p>
     </header>
 
@@ -32,6 +54,7 @@
         <span>教學錄音（選填）：有人講解規則的錄音，AI 會參考講法整理教學與常見問題</span>
         <input name="files" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.webm" multiple />
       </label>
+      <p class="form-error" role="alert" hidden></p>
       <button class="btn primary block" type="submit">上傳並讀取規則書</button>
       <p class="hint">只處理你自己上傳的檔案。圖片頁由 AI 辨識文字；錄音在本機轉成逐字稿，不會上傳到雲端。第一次會下載模型，比較久。</p>
     </form>
@@ -41,14 +64,14 @@
   <section id="view-game" class="view" hidden>
     <header class="game-head">
       <button class="icon-btn" id="btn-back" aria-label="回到遊戲清單">
-        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
       </button>
       <div class="game-title">
         <h1 id="game-name"></h1>
         <button id="turn-pill" class="turn-pill" type="button"></button>
       </div>
       <button class="icon-btn" id="btn-tts" aria-label="自動朗讀回答" title="自動朗讀回答">
-        <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path class="wave" d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path class="wave" d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" /></svg>
       </button>
     </header>
 
@@ -79,9 +102,9 @@
       <form id="house-form" class="panel">
         <h3>新增家規</h3>
         <div class="input-row">
-          <textarea name="text" rows="2" placeholder="例如：抽牌階段可以先看下一張" required></textarea>
+          <textarea name="text" rows="2" placeholder="例如：抽牌階段可以先看下一張" aria-label="新增家規內容" required></textarea>
           <button type="button" class="icon-btn mic-fill" data-mic-target="#house-form textarea" aria-label="用說的">
-            <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>
           </button>
         </div>
         <button class="btn primary block" type="submit">存成家規</button>
@@ -100,7 +123,8 @@
         <h3>教學錄音</h3>
         <div id="media-list"></div>
         <form id="add-files" class="add-files">
-          <input type="file" name="files" accept="application/pdf,image/*,audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.webm" multiple required />
+          <input type="file" name="files" accept="application/pdf,image/*,audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.webm" multiple required aria-label="選擇要加入的檔案" />
+          <p class="form-error" role="alert" hidden></p>
           <button class="btn" type="submit">加入檔案並重建索引</button>
           <p class="hint">可加入規則書 PDF、截圖或教學錄音。</p>
         </form>
@@ -109,7 +133,7 @@
         <h3>檢索測試</h3>
         <p class="muted">不經過 AI，直接看系統會從規則書找到哪些段落。</p>
         <div class="input-row">
-          <input name="q" placeholder="輸入關鍵字或問題" autocomplete="off" required />
+          <input name="q" placeholder="輸入關鍵字或問題" aria-label="檢索關鍵字" autocomplete="off" enterkeyhint="search" required />
           <button class="btn" type="submit">搜尋</button>
         </div>
         <div id="search-results"></div>
@@ -128,23 +152,24 @@
     <footer id="composer" class="composer" hidden>
       <div id="quick-chips" class="chips"></div>
       <form id="ask-form" class="ask-row">
-        <input id="ask-input" placeholder="或打字問…" autocomplete="off" enterkeyhint="send" />
+        <input id="ask-input" placeholder="或打字問…" aria-label="打字提問" autocomplete="off" enterkeyhint="send" />
         <button class="btn send" type="submit" aria-label="送出">送出</button>
       </form>
       <div class="ask-main">
-        <button id="btn-hold" class="hold-btn" type="button">
-          <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>
+        <button id="btn-hold" class="hold-btn" type="button" aria-describedby="hold-hint">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>
           <span>按住提問</span>
         </button>
         <button id="btn-wrong-latest" class="wrong-btn" type="button" disabled>判錯了</button>
       </div>
+      <span id="hold-hint" class="sr-only">按住說話，放開送出。用鍵盤時按住空白鍵。</span>
     </footer>
 
-    <nav class="tabbar">
-      <button data-tab="teach"><svg viewBox="0 0 24 24"><path d="M4 5h11a3 3 0 013 3v11H7a3 3 0 01-3-3V5z" /><path d="M8 9h6M8 13h4" /></svg>教學</button>
-      <button data-tab="judge"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M7 7l-3 7a3 3 0 006 0L7 7zM17 7l-3 7a3 3 0 006 0l-3-7z" /></svg>裁判</button>
-      <button data-tab="house"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z" /><path d="M10 20v-5h4v5" /></svg>家規</button>
-      <button data-tab="book"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></svg>規則書</button>
+    <nav class="tabbar" aria-label="主要分頁">
+      <button data-tab="teach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11a3 3 0 013 3v11H7a3 3 0 01-3-3V5z" /><path d="M8 9h6M8 13h4" /></svg>教學</button>
+      <button data-tab="judge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M5 7h14M7 7l-3 7a3 3 0 006 0L7 7zM17 7l-3 7a3 3 0 006 0l-3-7z" /></svg>裁判</button>
+      <button data-tab="house"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z" /><path d="M10 20v-5h4v5" /></svg>家規</button>
+      <button data-tab="book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></svg>規則書</button>
     </nav>
   </section>
 
@@ -160,6 +185,8 @@
   <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></div>
 
   <div id="toast" class="toast" hidden></div>
+  <!-- 給螢幕閱讀器的即時播報：提示訊息、讀取完成或失敗 -->
+  <div id="sr-live" class="sr-only" role="status" aria-live="polite"></div>
 
   <script src="/static/app.js"></script>
 </body>
