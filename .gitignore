@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# TableJudger
+.env
+data/
+certs/
+
+# 測試素材：教學錄音含私人對話、規則書為市售遊戲翻拍，不放進版本庫
+references/
+rule_book/

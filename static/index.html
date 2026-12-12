@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0f14" />
+  <title>TableJudger</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%235aa9ff'/%3E%3Cpath d='M7 7h10M12 7v11M8 18h8' stroke='%23061223' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <!-- ===================== 首頁：遊戲清單 ===================== -->
+  <section id="view-home" class="view">
+    <header class="home-head">
+      <h1>TableJudger</h1>
+      <p class="tagline">讀懂你手上的規則書，對局中即時回答。</p>
+    </header>
+
+    <div id="game-list" class="game-list"></div>
+
+    <form id="new-game" class="panel new-game">
+      <h2>新增遊戲</h2>
+      <label class="field">
+        <span>遊戲名稱</span>
+        <input name="name" required placeholder="例如：卡坦島" autocomplete="off" />
+      </label>
+      <label class="field">
+        <span>規則書：PDF 或拍照／截圖（可多選，截圖會依檔名排成頁序）</span>
+        <input name="files" type="file" accept="application/pdf,image/*" multiple required />
+      </label>
+      <label class="field">
+        <span>教學錄音（選填）：有人講解規則的錄音，AI 會參考講法整理教學與常見問題</span>
+        <input name="files" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.webm" multiple />
+      </label>
+      <button class="btn primary block" type="submit">上傳並讀取規則書</button>
+      <p class="hint">只處理你自己上傳的檔案。圖片頁由 AI 辨識文字；錄音在本機轉成逐字稿，不會上傳到雲端。第一次會下載模型，比較久。</p>
+    </form>
+  </section>
+
+  <!-- ===================== 遊戲內 ===================== -->
+  <section id="view-game" class="view" hidden>
+    <header class="game-head">
+      <button class="icon-btn" id="btn-back" aria-label="回到遊戲清單">
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg>
+      </button>
+      <div class="game-title">
+        <h1 id="game-name"></h1>
+        <button id="turn-pill" class="turn-pill" type="button"></button>
+      </div>
+      <button class="icon-btn" id="btn-tts" aria-label="自動朗讀回答" title="自動朗讀回答">
+        <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path class="wave" d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" /></svg>
+      </button>
+    </header>
+
+    <div id="game-status" class="status-banner" hidden></div>
+
+    <!-- 教學 -->
+    <main id="tab-teach" class="tab" hidden>
+      <div id="teach-body"></div>
+    </main>
+
+    <!-- 裁判 -->
+    <main id="tab-judge" class="tab" hidden>
+      <div id="thread" class="thread">
+        <div class="empty-thread">
+          <p class="big">有規則問題？按住下方按鈕直接說。</p>
+          <p class="muted">每個判定都會附上規則書頁碼與原文。規則書沒寫的，會直接告訴你。</p>
+        </div>
+      </div>
+    </main>
+
+    <!-- 家規 -->
+    <main id="tab-house" class="tab" hidden>
+      <div class="panel">
+        <h2>本桌家規</h2>
+        <p class="muted">家規是這一桌的最高法律：AI 判定時會優先採用。按「判錯了」後輸入的正確規則也會存到這裡。</p>
+        <div id="house-list" class="house-list"></div>
+      </div>
+      <form id="house-form" class="panel">
+        <h3>新增家規</h3>
+        <div class="input-row">
+          <textarea name="text" rows="2" placeholder="例如：抽牌階段可以先看下一張" required></textarea>
+          <button type="button" class="icon-btn mic-fill" data-mic-target="#house-form textarea" aria-label="用說的">
+            <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>
+          </button>
+        </div>
+        <button class="btn primary block" type="submit">存成家規</button>
+      </form>
+      <div class="panel row-between">
+        <span id="feedback-stats" class="muted"></span>
+        <a id="house-export" class="btn ghost" href="#" download>匯出家規</a>
+      </div>
+    </main>
+
+    <!-- 規則書 -->
+    <main id="tab-book" class="tab" hidden>
+      <div class="panel">
+        <h2>規則書檔案</h2>
+        <div id="file-list"></div>
+        <h3>教學錄音</h3>
+        <div id="media-list"></div>
+        <form id="add-files" class="add-files">
+          <input type="file" name="files" accept="application/pdf,image/*,audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.webm" multiple required />
+          <button class="btn" type="submit">加入檔案並重建索引</button>
+          <p class="hint">可加入規則書 PDF、截圖或教學錄音。</p>
+        </form>
+      </div>
+      <form id="search-test" class="panel">
+        <h3>檢索測試</h3>
+        <p class="muted">不經過 AI，直接看系統會從規則書找到哪些段落。</p>
+        <div class="input-row">
+          <input name="q" placeholder="輸入關鍵字或問題" autocomplete="off" required />
+          <button class="btn" type="submit">搜尋</button>
+        </div>
+        <div id="search-results"></div>
+      </form>
+      <div class="panel">
+        <h3>系統狀態</h3>
+        <div id="system-status" class="muted"></div>
+        <div class="row-gap">
+          <button id="btn-reindex" class="btn ghost" type="button">重建索引</button>
+          <button id="btn-delete-game" class="btn danger-ghost" type="button">刪除這款遊戲</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- 提問列（裁判、教學頁共用） -->
+    <footer id="composer" class="composer" hidden>
+      <div id="quick-chips" class="chips"></div>
+      <form id="ask-form" class="ask-row">
+        <input id="ask-input" placeholder="或打字問…" autocomplete="off" enterkeyhint="send" />
+        <button class="btn send" type="submit" aria-label="送出">送出</button>
+      </form>
+      <div class="ask-main">
+        <button id="btn-hold" class="hold-btn" type="button">
+          <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>
+          <span>按住提問</span>
+        </button>
+        <button id="btn-wrong-latest" class="wrong-btn" type="button" disabled>判錯了</button>
+      </div>
+    </footer>
+
+    <nav class="tabbar">
+      <button data-tab="teach"><svg viewBox="0 0 24 24"><path d="M4 5h11a3 3 0 013 3v11H7a3 3 0 01-3-3V5z" /><path d="M8 9h6M8 13h4" /></svg>教學</button>
+      <button data-tab="judge"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M7 7l-3 7a3 3 0 006 0L7 7zM17 7l-3 7a3 3 0 006 0l-3-7z" /></svg>裁判</button>
+      <button data-tab="house"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z" /><path d="M10 20v-5h4v5" /></svg>家規</button>
+      <button data-tab="book"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></svg>規則書</button>
+    </nav>
+  </section>
+
+  <!-- 語音輸入時的即時字幕 -->
+  <div id="listen-overlay" class="listen-overlay" hidden>
+    <div class="pulse"></div>
+    <p id="listen-text">聆聽中…</p>
+    <p class="muted">放開就送出</p>
+  </div>
+
+  <!-- 底部抽屜（判錯了、對局紀錄等） -->
+  <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
+  <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
