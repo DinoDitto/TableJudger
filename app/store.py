@@ -210,15 +210,25 @@ def list_house_rules(game_id: str) -> list[dict]:
     return _read(game_dir(game_id) / "house_rules.json", [])
 
 
-def add_house_rule(game_id: str, text: str, note: str = "", source: str = "manual") -> dict:
+def add_house_rule(
+    game_id: str,
+    text: str,
+    note: str = "",
+    source: str = "manual",
+    overrides: str = "",
+    group: str = "預設",
+    enabled: bool = True,
+) -> dict:
     with _lock:
         rules = list_house_rules(game_id)
         rule = {
             "id": max((r["id"] for r in rules), default=0) + 1,
             "text": text.strip(),
             "note": note.strip(),
-            "source": source,  # manual | correction | not_in_rulebook
-            "enabled": True,
+            "overrides": overrides.strip(),
+            "group": group.strip() or "預設",
+            "source": source,  # manual | correction | not_in_rulebook | import
+            "enabled": enabled,
             "created_at": _now(),
         }
         rules.append(rule)
@@ -231,10 +241,29 @@ def update_house_rule(game_id: str, rule_id: int, **fields) -> dict:
         rules = list_house_rules(game_id)
         for r in rules:
             if r["id"] == rule_id:
-                r.update({k: v for k, v in fields.items() if v is not None})
+                for k, v in fields.items():
+                    if v is None:
+                        continue
+                    if k in ("text", "note", "overrides"):
+                        r[k] = str(v).strip()
+                    elif k == "group":
+                        r[k] = str(v).strip() or "預設"
+                    else:
+                        r[k] = v
                 _write(game_dir(game_id) / "house_rules.json", rules)
                 return r
         raise KeyError(rule_id)
+
+
+def activate_house_group(game_id: str, group: str) -> list[dict]:
+    """只啟用指定群組的家規（若 group == '__all__' 則全部啟用）。"""
+    with _lock:
+        rules = list_house_rules(game_id)
+        for r in rules:
+            r_group = (r.get("group") or "預設").strip() or "預設"
+            r["enabled"] = True if group == "__all__" else (r_group == group)
+        _write(game_dir(game_id) / "house_rules.json", rules)
+        return rules
 
 
 def delete_house_rule(game_id: str, rule_id: int) -> None:

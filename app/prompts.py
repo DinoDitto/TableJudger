@@ -100,6 +100,36 @@ TUTORIAL_SYSTEM = """\
 # 卡牌名稱可用的顏色；前端 style.css 的 .term.c-* 有對應的深淺色版本
 TERM_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "gray"]
 
+HOUSE_CHECK_SYSTEM = """\
+你是《{game}》的桌遊家規整理助手。玩家在桌邊可能用口語或語音輸入一條本桌約定／家規。
+請根據「輸入的家規草稿」、「目前啟用的其他家規」與「搜尋到的規則書段落」，完成三件事並只輸出 JSON：
+1. polished_text：把口語或不完整的句子整理成簡潔、明確、無歧義的一句繁體中文規則條文（忠於原意，不要自行編造玩家沒說的條件）。如果原本就很清楚，微調標點或保留即可。
+2. overrides_guess：從搜尋到的規則書段落中，找出這條家規覆寫或補充了哪一條原規則，精簡寫成「規則書 p.X：原規定…」（例如「規則書 p.3：休想卡不能取消拆除卡」）；若規則書沒提到這件事，寫「規則書未明確提及」。
+3. conflicts：檢查這條草稿是否與「現有家規」直接矛盾或明顯重複。如果有，列出每條衝突的 rule_id 與簡短原因；沒有就給空陣列。
+"""
+
+HOUSE_CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "polished_text": {"type": "string"},
+        "overrides_guess": {"type": "string"},
+        "conflicts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "rule_id": {"type": "integer"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["rule_id", "reason"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["polished_text", "overrides_guess", "conflicts"],
+    "additionalProperties": False,
+}
+
 TUTORIAL_SCHEMA = {
     "type": "object",
     "properties": {

@@ -100,6 +100,7 @@
       <div class="panel">
         <h2>本桌家規</h2>
         <p class="muted">家規是這一桌的最高法律：AI 判定時會優先採用。按「判錯了」後輸入的正確規則也會存到這裡。</p>
+        <div id="house-groups" class="chips" style="margin-top:.55rem"></div>
         <div id="house-list" class="house-list"></div>
       </div>
       <form id="house-form" class="panel">
@@ -110,11 +111,22 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>
           </button>
         </div>
-        <button class="btn primary block" type="submit">存成家規</button>
+        <div class="house-extra-fields">
+          <input name="overrides" placeholder="對應原規則（選填，例：規則書 p.3 不能擋拆除）" aria-label="對應原規則" autocomplete="off" />
+          <input name="group" placeholder="分桌群組（選填，預設「預設」，例：新手桌）" aria-label="分桌群組" autocomplete="off" />
+        </div>
+        <div id="house-check-box" class="house-check-box" hidden></div>
+        <div class="row-gap" style="margin-top:.55rem">
+          <button class="btn ghost" type="button" id="btn-house-check">AI 整理與查衝突</button>
+          <button class="btn primary" style="flex:1" type="submit">存成家規</button>
+        </div>
       </form>
       <div class="panel row-between">
         <span id="feedback-stats" class="muted"></span>
-        <a id="house-export" class="btn ghost" href="#" download>匯出家規</a>
+        <div class="row-gap">
+          <button id="house-import-btn" class="btn ghost" type="button">匯入家規</button>
+          <a id="house-export" class="btn ghost" href="#" download>匯出家規</a>
+        </div>
       </div>
     </main>
 

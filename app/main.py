@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -60,7 +60,13 @@ def _sse(events: Iterator[dict]) -> StreamingResponse:
 # ------------------------------------------------------------------ pages
 @app.get("/")
 def index():
-    return FileResponse(config.STATIC_DIR / "index.html")
+    html = (config.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    css_v = int((config.STATIC_DIR / "style.css").stat().st_mtime)
+    js_v = int((config.STATIC_DIR / "app.js").stat().st_mtime)
+    html = html.replace("/static/style.css", f"/static/style.css?v={css_v}").replace(
+        "/static/app.js", f"/static/app.js?v={js_v}"
+    )
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/health")
@@ -358,13 +364,85 @@ def feedback(req: FeedbackReq):
 class HouseRuleReq(BaseModel):
     text: str
     note: str = ""
+    overrides: str = ""
+    group: str = "預設"
     source: str = "manual"
 
 
 class HouseRulePatch(BaseModel):
     text: str | None = None
     note: str | None = None
+    overrides: str | None = None
+    group: str | None = None
     enabled: bool | None = None
+
+
+class HouseRuleCheckReq(BaseModel):
+    text: str
+
+
+class HouseRuleGroupReq(BaseModel):
+    group: str
+
+
+class HouseRuleImportReq(BaseModel):
+    text: str
+    mode: str = "merge"  # merge | replace
+    group: str = "預設"
+
+
+def _parse_house_import(raw: str, default_group: str) -> list[dict]:
+    s = raw.strip()
+    if not s:
+        return []
+    if s.startswith("["):
+        data = json.loads(s)
+        if not isinstance(data, list):
+            raise ValueError("JSON 格式必須是陣列")
+        out = []
+        for item in data:
+            if isinstance(item, str) and item.strip():
+                out.append({"text": item.strip(), "group": default_group})
+            elif isinstance(item, dict) and str(item.get("text", "")).strip():
+                out.append(
+                    {
+                        "text": str(item["text"]).strip(),
+                        "note": str(item.get("note", "")).strip(),
+                        "overrides": str(item.get("overrides", "")).strip(),
+                        "group": str(item.get("group", "")).strip() or default_group,
+                        "enabled": bool(item.get("enabled", True)),
+                    }
+                )
+        return out
+
+    entries: list[dict] = []
+    cur: dict | None = None
+    for line in s.splitlines():
+        stripped = line.strip()
+        if not stripped or re.fullmatch(r"《.+》本桌家規", stripped):
+            continue
+        if cur is not None:
+            m_meta = re.match(r"^(備註|原規則|群組)\s*[:：]\s*(.+)$", stripped)
+            if m_meta:
+                key = {"備註": "note", "原規則": "overrides", "群組": "group"}[m_meta.group(1)]
+                cur[key] = m_meta.group(2).strip()
+                continue
+        m_rule = re.match(r"^#\d+\s*(?:（停用）|\(停用\))?\s*(.+)$", stripped)
+        if m_rule:
+            cur = {
+                "text": m_rule.group(1).strip(),
+                "note": "",
+                "overrides": "",
+                "group": default_group,
+                "enabled": "（停用）" not in stripped and "(停用)" not in stripped,
+            }
+            entries.append(cur)
+            continue
+        plain = re.sub(r"^(?:[-*•]+|\d+[.)、])\s*", "", stripped).strip()
+        if plain:
+            cur = {"text": plain, "note": "", "overrides": "", "group": default_group, "enabled": True}
+            entries.append(cur)
+    return entries
 
 
 @app.get("/api/games/{game_id}/house_rules")
@@ -378,12 +456,70 @@ def add_house_rule(game_id: str, req: HouseRuleReq):
     _game_or_404(game_id)
     if not req.text.strip():
         raise HTTPException(400, "家規內容不能是空的")
-    return store.add_house_rule(game_id, req.text, req.note, req.source)
+    return store.add_house_rule(
+        game_id,
+        req.text,
+        req.note,
+        req.source,
+        overrides=req.overrides,
+        group=req.group,
+    )
+
+
+@app.post("/api/games/{game_id}/house_rules/check")
+def check_house_rule(game_id: str, req: HouseRuleCheckReq):
+    game = _game_or_404(game_id)
+    if not req.text.strip():
+        raise HTTPException(400, "請先輸入家規內容")
+    return llm.check_house_rule(game, req.text, store.list_house_rules(game_id))
+
+
+@app.post("/api/games/{game_id}/house_rules/group")
+def activate_house_group(game_id: str, req: HouseRuleGroupReq):
+    _game_or_404(game_id)
+    return store.activate_house_group(game_id, req.group.strip() or "預設")
+
+
+@app.post("/api/games/{game_id}/house_rules/import")
+def import_house_rules(game_id: str, req: HouseRuleImportReq):
+    _game_or_404(game_id)
+    if req.mode not in ("merge", "replace"):
+        raise HTTPException(400, "mode 必須是 merge 或 replace")
+    try:
+        items = _parse_house_import(req.text, req.group.strip() or "預設")
+    except Exception as e:
+        raise HTTPException(400, f"無法解析匯入內容：{e}") from None
+    if not items:
+        raise HTTPException(400, "沒有偵測到可匯入的家規條目")
+    if req.mode == "replace":
+        for old in list(store.list_house_rules(game_id)):
+            store.delete_house_rule(game_id, old["id"])
+    existing = {(r["text"], (r.get("group") or "預設")) for r in store.list_house_rules(game_id)}
+    added = []
+    for item in items:
+        key = (item["text"], item.get("group") or "預設")
+        if key in existing:
+            continue
+        existing.add(key)
+        added.append(
+            store.add_house_rule(
+                game_id,
+                item["text"],
+                item.get("note", ""),
+                source="import",
+                overrides=item.get("overrides", ""),
+                group=item.get("group", "預設"),
+                enabled=item.get("enabled", True),
+            )
+        )
+    return {"added": len(added), "rules": store.list_house_rules(game_id)}
 
 
 @app.patch("/api/games/{game_id}/house_rules/{rule_id}")
 def patch_house_rule(game_id: str, rule_id: int, req: HouseRulePatch):
     _game_or_404(game_id)
+    if req.text is not None and not req.text.strip():
+        raise HTTPException(400, "家規內容不能是空的")
     try:
         return store.update_house_rule(game_id, rule_id, **req.model_dump())
     except KeyError:
@@ -405,6 +541,10 @@ def export_house_rules(game_id: str):
     for r in rules:
         state = "" if r["enabled"] else "（停用）"
         lines.append(f"#{r['id']}{state} {r['text']}")
+        if r.get("overrides"):
+            lines.append(f"    原規則：{r['overrides']}")
+        if (r.get("group") or "預設") != "預設":
+            lines.append(f"    群組：{r['group']}")
         if r.get("note"):
             lines.append(f"    備註：{r['note']}")
     return PlainTextResponse(

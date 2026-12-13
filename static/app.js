@@ -25,6 +25,7 @@ const state = {
   tts: localStorage.getItem("tj.tts") === "1",
   match: null,
   houseRules: [],
+  houseGroup: "全部",
   health: null,
   timer: null,
 };
@@ -377,13 +378,33 @@ function highlightTerms(root) {
   }
 }
 
+function houseRulesForTerm(t) {
+  if (!t || !state.houseRules?.length) return [];
+  const names = [t.name, ...(t.aliases || [])].map((s) => String(s || "").trim()).filter((s) => s.length >= 2);
+  if (!names.length) return [];
+  return state.houseRules.filter(
+    (r) => r.enabled && names.some((n) => (r.text || "").includes(n) || (r.overrides || "").includes(n))
+  );
+}
+
 function openTermSheet(name) {
   const t = (state.tutorial?.data?.terms || []).find((x) => x.name === name);
   if (!t) return;
   const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
+  const hr = houseRulesForTerm(t);
   const sheet = openSheet(`
     <h2><span class="term c-${c}">${esc(t.name)}</span>${t.category ? ` <span class="muted" style="font-size:.85rem">${esc(t.category)}</span>` : ""}</h2>
     ${t.timing ? `<p><span class="card-timing">${esc(t.timing)}</span></p>` : ""}
+    ${
+      hr.length
+        ? `<div class="house-notice" style="margin:.6rem 0">
+            <div class="house-notice-head"><strong>⚖️ 本桌家規已調整此卡用法</strong></div>
+            <ul>${hr
+              .map((r) => `<li>#${r.id} ${esc(r.text)}${r.overrides ? `<br><span class="muted">原規則：${esc(r.overrides)}</span>` : ""}</li>`)
+              .join("")}</ul>
+          </div>`
+        : ""
+    }
     <p class="say-text">${esc(t.brief || "規則書沒有額外的功能簡介。")}</p>
     ${t.aliases?.length ? `<p class="muted" style="font-size:.85rem">常見簡稱：${esc(t.aliases.join("、"))}</p>` : ""}
     <div class="refs">${refChips(t.refs)}</div>
@@ -429,11 +450,18 @@ function renderCardItems(terms, openAll = false) {
       <div class="card-list">${items
         .map((t) => {
           const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
+          const hr = houseRulesForTerm(t);
           return `<div class="card-item c-${c}" style="--tc:var(--c-${c})">
             <div class="card-item-head">
               <span class="term c-${c}">${esc(t.name)}</span>
               ${t.timing ? `<span class="card-timing">${esc(t.timing)}</span>` : ""}
+              ${hr.length ? `<span class="card-timing house-tag">家規調整</span>` : ""}
             </div>
+            ${
+              hr.length
+                ? hr.map((r) => `<div class="card-house-note"><strong>家規 #${r.id}：</strong>${esc(r.text)}</div>`).join("")
+                : ""
+            }
             ${t.brief ? `<p class="card-brief">${esc(t.brief)}</p>` : `<p class="card-brief muted">（舊版資料，重新產生教學後會補上功能說明）</p>`}
             <div class="card-item-foot">
               <div class="refs">${refChips(t.refs)}</div>
@@ -577,6 +605,7 @@ async function openGame(id, tab) {
       sessionId: sessionStorage.getItem(`tj.sid.${id}`),
       match: loadMatch(id),
       houseRules: [],
+      houseGroup: "全部",
     });
     buildTerms();
     $("#thread").innerHTML = EMPTY_THREAD;
@@ -983,6 +1012,26 @@ function renderCard(card) {
   if (card.searches.length) trail.push("查了 " + card.searches.map((q) => `「${esc(q)}」`).join(" "));
   if (trail.length) html += `<div class="trail">${trail.join(" · ")}</div>`;
 
+  // 依本桌家規判定時，在頂部呈現醒目的原規則 vs 家規對照徽章
+  const citedHouseIds = [...new Set(card.cites.filter(isHouse).map((c) => +c.source.split(":")[1]))];
+  if (!citedHouseIds.length && card.done && p.structured) {
+    for (const m of `${p.verdict || ""} ${p.rule || ""}`.matchAll(/(?:家規|本桌約定)\s*#(\d+)/g)) {
+      citedHouseIds.push(+m[1]);
+    }
+  }
+  const usedRules = [...new Set(citedHouseIds)]
+    .map((id) => (state.houseRules || []).find((r) => r.id === id) || { id, text: "", overrides: "" })
+    .filter(Boolean);
+  if (usedRules.length) {
+    html += `<div class="house-verdict-banner">
+      <strong>⚖️ 依本桌家規 ${usedRules.map((r) => `#${r.id}`).join("、")} 判定（高於原規則書）</strong>
+      ${usedRules
+        .filter((r) => r.overrides)
+        .map((r) => `<span class="orig-line">對照原規則：${esc(r.overrides)}</span>`)
+        .join("")}
+    </div>`;
+  }
+
   if (p.structured) {
     if (p.preface) html += `<div class="sec-body muted">${fmt(p.preface, card)}</div>`;
     if (p.verdict) html += `<div class="verdict">${fmt(p.verdict, card)}</div>`;
@@ -1087,8 +1136,86 @@ $("#btn-wrong-latest").onclick = () => {
   if (c) openWrongSheet(c);
 };
 
+function renderHouseCheckResult(box, res, { textEl, overridesEl, onRuleDisabled }) {
+  box.hidden = false;
+  const conflicts = res.conflicts || [];
+  box.innerHTML = `
+    ${res.fallback_error ? `<div class="muted">（僅用本機檢索：${esc(res.fallback_error)}）</div>` : ""}
+    ${
+      res.polished_text && res.polished_text !== textEl.value.trim()
+        ? `<div><strong>建議條文：</strong>${esc(res.polished_text)} <button type="button" class="btn ghost btn-xs" id="chk-apply-text">套用</button></div>`
+        : `<div><strong>條文檢查：</strong>表達已清楚明確。</div>`
+    }
+    ${
+      res.overrides_guess
+        ? `<div><strong>對應原規則：</strong>${esc(res.overrides_guess)}${
+            overridesEl && res.overrides_guess !== "規則書未明確提及"
+              ? ` <button type="button" class="btn ghost btn-xs" id="chk-apply-ov">帶入</button>`
+              : ""
+          }</div>`
+        : ""
+    }
+    ${
+      conflicts.length
+        ? conflicts
+            .map(
+              (c) => `<div class="house-conflict">
+                <span>⚠ 可能與家規 #${c.rule_id} 衝突：${esc(c.reason)}</span>
+                <button type="button" class="btn danger-ghost btn-xs" data-disable-rule="${c.rule_id}">停用舊家規 #${c.rule_id}</button>
+              </div>`
+            )
+            .join("")
+        : `<div class="muted">✓ 與目前啟用的其他家規無明顯衝突</div>`
+    }`;
+  $("#chk-apply-text", box)?.addEventListener("click", () => {
+    textEl.value = res.polished_text;
+  });
+  $("#chk-apply-ov", box)?.addEventListener("click", () => {
+    if (overridesEl) overridesEl.value = res.overrides_guess;
+  });
+  $$("[data-disable-rule]", box).forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const rid = +b.dataset.disableRule;
+        await api(`/api/games/${state.game.id}/house_rules/${rid}`, jsonBody("PATCH", { enabled: false }));
+        b.disabled = true;
+        b.textContent = `已停用 #${rid}`;
+        await loadHouseRules();
+        onRuleDisabled?.(rid);
+      })
+  );
+}
+
+async function runHouseCheck({ btn, box, textEl, overridesEl }) {
+  const text = textEl.value.trim();
+  if (!text) return toast("請先輸入家規內容");
+  const origLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "檢查中…";
+  box.hidden = false;
+  box.innerHTML = `<span class="trail"><span class="spin"></span>AI 正在整理條文、比對原規則與現有家規…</span>`;
+  try {
+    const res = await api(`/api/games/${state.game.id}/house_rules/check`, jsonBody("POST", { text }));
+    renderHouseCheckResult(box, res, { textEl, overridesEl });
+  } catch (err) {
+    box.innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origLabel;
+  }
+}
+
+function defaultOverrideFromCard(card, p) {
+  const ruleCite = card.cites.find((c) => (c.source || "").startsWith("rule:"));
+  const where = ruleCite ? citeLabel(ruleCite) : "";
+  const v = stripMarks(p.verdict || "").slice(0, 45);
+  if (where && v) return `${where}：${v}`;
+  return where || v || "";
+}
+
 function openWrongSheet(card) {
   const p = parseAnswer(card.raw);
+  const preOverride = defaultOverrideFromCard(card, p);
   const sheet = openSheet(`
     <h2>這個判定哪裡不對？</h2>
     <p class="muted">「${esc(card.question)}」→ ${esc(stripMarks(p.verdict || card.raw).slice(0, 60))}</p>
@@ -1105,9 +1232,20 @@ function openWrongSheet(card) {
         <button type="button" class="icon-btn" data-mic-target="#w-rule" aria-label="用說的">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
       </div>
-      <button class="btn house block" id="w-save">存成家規</button>
+      <div class="house-extra-fields">
+        <input id="w-overrides" value="${esc(preOverride)}" placeholder="對照原規則（選填）" aria-label="對照原規則" autocomplete="off" />
+        <input id="w-group" placeholder="分桌群組（選填，預設「預設」）" aria-label="分桌群組" autocomplete="off" />
+      </div>
+      <div id="w-check-box" class="house-check-box" hidden></div>
+      <div class="row-gap">
+        <button class="btn ghost" type="button" id="w-check">AI 整理與查衝突</button>
+        <button class="btn house" style="flex:1" id="w-save">存成家規</button>
+      </div>
     </div>
     <div class="close-row"><button class="btn ghost block" data-close>取消</button></div>`);
+
+  $("#w-check", sheet).onclick = () =>
+    runHouseCheck({ btn: $("#w-check", sheet), box: $("#w-check-box", sheet), textEl: $("#w-rule", sheet), overridesEl: $("#w-overrides", sheet) });
 
   $("#w-recheck", sheet).onclick = () => {
     const reason = $("#w-reason", sheet).value.trim();
@@ -1120,10 +1258,12 @@ function openWrongSheet(card) {
   $("#w-save", sheet).onclick = async () => {
     const text = $("#w-rule", sheet).value.trim();
     if (!text) return toast("請輸入正確的規則");
+    const overrides = $("#w-overrides", sheet).value.trim();
+    const group = $("#w-group", sheet).value.trim() || "預設";
     try {
       const rule = await api(
         `/api/games/${state.game.id}/house_rules`,
-        jsonBody("POST", { text, note: `糾正自：「${card.question}」`, source: "correction" })
+        jsonBody("POST", { text, overrides, group, note: `糾正自：「${card.question}」`, source: "correction" })
       );
       card.feedback = "wrong";
       sendFeedback(card, "wrong", text);
@@ -1146,14 +1286,27 @@ function openSaveHouseSheet(card, prefill, source) {
       <button type="button" class="icon-btn" data-mic-target="#h-text" aria-label="用說的">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
     </div>
-    <div class="row-gap"><button class="btn house" id="h-save">存成家規</button><button class="btn ghost" data-close>取消</button></div>`);
+    <div class="house-extra-fields">
+      <input id="h-overrides" value="規則書未明確提及" placeholder="對照原規則（選填）" aria-label="對照原規則" autocomplete="off" />
+      <input id="h-group" placeholder="分桌群組（選填，預設「預設」）" aria-label="分桌群組" autocomplete="off" />
+    </div>
+    <div id="h-check-box" class="house-check-box" hidden></div>
+    <div class="row-gap" style="margin-top:.6rem">
+      <button class="btn ghost" type="button" id="h-check">AI 整理與查衝突</button>
+      <button class="btn house" style="flex:1" id="h-save">存成家規</button>
+      <button class="btn ghost" data-close>取消</button>
+    </div>`);
+  $("#h-check", sheet).onclick = () =>
+    runHouseCheck({ btn: $("#h-check", sheet), box: $("#h-check-box", sheet), textEl: $("#h-text", sheet), overridesEl: $("#h-overrides", sheet) });
   $("#h-save", sheet).onclick = async () => {
     const text = $("#h-text", sheet).value.trim();
     if (!text) return toast("請輸入約定內容");
+    const overrides = $("#h-overrides", sheet).value.trim();
+    const group = $("#h-group", sheet).value.trim() || "預設";
     try {
       const rule = await api(
         `/api/games/${state.game.id}/house_rules`,
-        jsonBody("POST", { text, note: `問題：「${card.question}」`, source })
+        jsonBody("POST", { text, overrides, group, note: `問題：「${card.question}」`, source })
       );
       closeSheet();
       loadHouseRules();
@@ -1575,25 +1728,156 @@ async function loadHouseRules() {
   if (state.tab === "teach") renderTeach();
 }
 
-const SOURCE_LABEL = { manual: "手動新增", correction: "糾正 AI", not_in_rulebook: "規則書沒寫" };
+const SOURCE_LABEL = { manual: "手動新增", correction: "糾正 AI", not_in_rulebook: "規則書沒寫", import: "匯入" };
+
+function openEditHouseSheet(r) {
+  const sheet = openSheet(`
+    <h2>編輯家規 #${r.id}</h2>
+    <p class="muted">直接修正語音錯字、補上對照的原規則或調整分桌群組（編號不變）。</p>
+    <div class="input-row">
+      <textarea id="e-text" rows="3" aria-label="家規內容">${esc(r.text)}</textarea>
+      <button type="button" class="icon-btn" data-mic-target="#e-text" aria-label="用說的">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
+    </div>
+    <div class="house-extra-fields">
+      <label class="field"><span>對應原規則（選填）</span>
+        <input id="e-overrides" value="${esc(r.overrides || "")}" placeholder="例：規則書 p.3 規定休想不能擋拆除" autocomplete="off" /></label>
+      <label class="field"><span>分桌群組</span>
+        <input id="e-group" value="${esc(r.group || "預設")}" placeholder="預設" autocomplete="off" /></label>
+      <label class="field"><span>備註（選填）</span>
+        <input id="e-note" value="${esc(r.note || "")}" autocomplete="off" /></label>
+    </div>
+    <div id="e-check-box" class="house-check-box" hidden></div>
+    <div class="row-gap" style="margin-top:.75rem">
+      <button class="btn ghost" type="button" id="e-check">AI 整理與查衝突</button>
+      <button class="btn primary" style="flex:1" id="e-save">儲存變更</button>
+      <button class="btn ghost" data-close>取消</button>
+    </div>`);
+  $("#e-check", sheet).onclick = () =>
+    runHouseCheck({ btn: $("#e-check", sheet), box: $("#e-check-box", sheet), textEl: $("#e-text", sheet), overridesEl: $("#e-overrides", sheet) });
+  $("#e-save", sheet).onclick = async () => {
+    const text = $("#e-text", sheet).value.trim();
+    if (!text) return toast("家規內容不能是空的");
+    try {
+      await api(
+        `/api/games/${state.game.id}/house_rules/${r.id}`,
+        jsonBody("PATCH", {
+          text,
+          overrides: $("#e-overrides", sheet).value.trim(),
+          group: $("#e-group", sheet).value.trim() || "預設",
+          note: $("#e-note", sheet).value.trim(),
+        })
+      );
+      closeSheet();
+      loadHouseRules();
+      toast(`已更新家規 #${r.id}`);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
+function openImportHouseSheet() {
+  const sheet = openSheet(`
+    <h2>匯入家規</h2>
+    <p class="muted">可上傳之前匯出的 .txt 檔案，或直接貼上多條家規（支援匯出格式、JSON 或每行一條）。</p>
+    <label class="field"><span>選擇檔案（選填）</span>
+      <input id="imp-file" type="file" accept=".txt,.json,text/plain,application/json" /></label>
+    <label class="field"><span>或直接貼上家規內容</span>
+      <textarea id="imp-text" rows="6" placeholder="#1 休想卡可以擋拆除卡&#10;    原規則：規則書 p.3 不能取消拆除卡"></textarea></label>
+    <div class="house-extra-fields">
+      <label class="field"><span>預設群組名稱</span>
+        <input id="imp-group" value="預設" placeholder="例如：新手桌、老手局" autocomplete="off" /></label>
+      <label class="field"><span>匯入方式</span>
+        <select id="imp-mode" style="min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);padding:0 .6rem;font:inherit">
+          <option value="merge">合併新增（保留現有家規，跳過重複）</option>
+          <option value="replace">全部覆蓋（清除現有家規後匯入）</option>
+        </select></label>
+    </div>
+    <div class="row-gap" style="margin-top:.85rem">
+      <button class="btn primary" style="flex:1" id="imp-submit">開始匯入</button>
+      <button class="btn ghost" data-close>取消</button>
+    </div>`);
+  $("#imp-file", sheet).onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    $("#imp-text", sheet).value = await file.text();
+  };
+  $("#imp-submit", sheet).onclick = async () => {
+    const text = $("#imp-text", sheet).value.trim();
+    if (!text) return toast("請選擇檔案或貼上要匯入的內容");
+    const mode = $("#imp-mode", sheet).value;
+    if (mode === "replace" && !confirm("確定要清除現有全部家規並以匯入內容取代嗎？")) return;
+    try {
+      const res = await api(
+        `/api/games/${state.game.id}/house_rules/import`,
+        jsonBody("POST", { text, mode, group: $("#imp-group", sheet).value.trim() || "預設" })
+      );
+      closeSheet();
+      loadHouseRules();
+      toast(`已匯入 ${res.added} 條家規`);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
 function renderHouse() {
   const list = $("#house-list");
+  const groupsEl = $("#house-groups");
   const rules = state.houseRules;
+  const groups = ["全部", ...new Set(rules.map((r) => (r.group || "預設").trim() || "預設"))];
+  if (!groups.includes(state.houseGroup)) state.houseGroup = "全部";
+
+  if (groupsEl) {
+    groupsEl.innerHTML =
+      groups.length > 2
+        ? groups.map((g) => `<button type="button" class="chip ${state.houseGroup === g ? "active" : ""}" data-hg="${esc(g)}">${esc(g)}</button>`).join("") +
+          (state.houseGroup !== "全部" ? `<button type="button" class="chip" id="hg-activate">只啟用「${esc(state.houseGroup)}」</button>` : "")
+        : "";
+    $$("[data-hg]", groupsEl).forEach(
+      (b) =>
+        (b.onclick = () => {
+          state.houseGroup = b.dataset.hg;
+          renderHouse();
+        })
+    );
+    $("#hg-activate", groupsEl)?.addEventListener("click", async () => {
+      await api(`/api/games/${state.game.id}/house_rules/group`, jsonBody("POST", { group: state.houseGroup }));
+      toast(`已切換為只啟用「${state.houseGroup}」群組家規`);
+      loadHouseRules();
+    });
+  }
+
+  const shown = state.houseGroup === "全部" ? rules : rules.filter((r) => ((r.group || "預設").trim() || "預設") === state.houseGroup);
   const on = rules.filter((r) => r.enabled).length;
-  list.innerHTML = rules.length
+  list.innerHTML = shown.length
     ? `<p class="muted">啟用中 ${on} 條 / 共 ${rules.length} 條</p>` +
-      rules
+      shown
         .map(
           (r) => `<div class="house-item ${r.enabled ? "" : "off"}">
           <div class="text">#${r.id} ${esc(r.text)}</div>
-          <div class="note"><span class="src-badge">${SOURCE_LABEL[r.source] || r.source}</span>${r.note ? ` · ${esc(r.note)}` : ""}</div>
+          ${
+            r.overrides
+              ? `<div class="house-compare"><div><span class="orig-tag">原規則</span>${esc(r.overrides)}</div></div>`
+              : ""
+          }
+          <div class="note">${r.group && r.group !== "預設" ? `<span class="grp-badge">${esc(r.group)}</span>` : ""}<span class="src-badge">${SOURCE_LABEL[r.source] || r.source}</span>${r.note ? ` · ${esc(r.note)}` : ""}</div>
           <div class="row-gap">
+            <button class="btn" data-edit="${r.id}">編輯</button>
             <button class="btn" data-toggle="${r.id}">${r.enabled ? "停用" : "啟用"}</button>
             <button class="btn danger-ghost" data-del="${r.id}">刪除</button>
           </div></div>`
         )
         .join("")
-    : `<p class="muted">還沒有家規。</p>`;
+    : `<p class="muted">${rules.length ? "這個群組裡沒有家規。" : "還沒有家規。"}</p>`;
+  $$("[data-edit]", list).forEach(
+    (b) =>
+      (b.onclick = () => {
+        const r = rules.find((x) => x.id === +b.dataset.edit);
+        if (r) openEditHouseSheet(r);
+      })
+  );
   $$("[data-toggle]", list).forEach(
     (b) =>
       (b.onclick = async () => {
@@ -1615,14 +1899,43 @@ function renderHouse() {
   $("#feedback-stats").textContent = `判定回饋：OK ${fb.ok} 次 · 判錯 ${fb.wrong} 次`;
 }
 
+if ($("#btn-house-check")) {
+  $("#btn-house-check").onclick = () => {
+    const form = $("#house-form");
+    runHouseCheck({
+      btn: $("#btn-house-check"),
+      box: $("#house-check-box"),
+      textEl: $("textarea", form),
+      overridesEl: $("input[name=overrides]", form),
+    });
+  };
+}
+
+if ($("#house-import-btn")) $("#house-import-btn").onclick = openImportHouseSheet;
+
 $("#house-form").onsubmit = async (e) => {
   e.preventDefault();
-  const ta = $("textarea", e.target);
+  const form = e.target;
+  const ta = $("textarea", form);
+  const ov = $("input[name=overrides]", form);
+  const gp = $("input[name=group]", form);
   const text = ta.value.trim();
   if (!text) return;
   try {
-    const r = await api(`/api/games/${state.game.id}/house_rules`, jsonBody("POST", { text, source: "manual" }));
+    const r = await api(
+      `/api/games/${state.game.id}/house_rules`,
+      jsonBody("POST", {
+        text,
+        overrides: ov.value.trim(),
+        group: gp.value.trim() || "預設",
+        source: "manual",
+      })
+    );
     ta.value = "";
+    ov.value = "";
+    gp.value = "";
+    $("#house-check-box").hidden = true;
+    $("#house-check-box").innerHTML = "";
     toast(`已新增家規 #${r.id}`);
     loadHouseRules();
   } catch (err) {

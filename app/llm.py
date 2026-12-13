@@ -158,12 +158,16 @@ def _rule_block(chunk: dict) -> dict:
     }
 
 
+def _house_text(rule: dict) -> str:
+    return f"{rule['text']}（覆寫原規則：{rule['overrides']}）" if rule.get("overrides") else rule["text"]
+
+
 def _house_block(rule: dict) -> dict:
     return {
         "type": "search_result",
         "source": f"house:{rule['id']}",
         "title": f"本桌家規 #{rule['id']}",
-        "content": [{"type": "text", "text": rule["text"]}],
+        "content": [{"type": "text", "text": _house_text(rule)}],
         "citations": {"enabled": True},
     }
 
@@ -277,7 +281,7 @@ def _gemini_judge_turn(
         return
 
     house_rules = [r for r in store.list_house_rules(game["id"]) if r.get("enabled")]
-    house_text = "\n".join(f"- [本桌家規 #{r['id']}] {r['text']}" for r in house_rules) or "目前沒有啟用的家規。"
+    house_text = "\n".join(f"- [本桌家規 #{r['id']}] {_house_text(r)}" for r in house_rules) or "目前沒有啟用的家規。"
     ctx_block = f"<目前觀看畫面>\n{context.strip()}\n</目前觀看畫面>\n\n" if context and context.strip() else ""
     user_text = f"{_format_match(match)}{ctx_block}<本桌家規>\n{house_text}\n</本桌家規>\n\n玩家問題：{question.strip()}"
     model = _gemini_model()
@@ -299,7 +303,8 @@ def _gemini_judge_turn(
         tools=[tool],
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
-    cited = {f"house:{r['id']}": {"source": f"house:{r['id']}", "title": f"本桌家規 #{r['id']}", "cited_text": r["text"]} for r in house_rules}
+    cited: dict[str, dict] = {}
+    answer_chunks: list[str] = []
     start_len, finished = len(session.messages), False
     session.messages.append(types.Content(role="user", parts=[types.Part.from_text(text=user_text)]))
     try:
@@ -312,12 +317,21 @@ def _gemini_judge_turn(
             parts = content.parts or []
             for p in parts:
                 if p.text:
+                    answer_chunks.append(p.text)
                     yield {"type": "text", "text": p.text}
             session.messages.append(content)
             calls = [p.function_call for p in parts if p.function_call]
             if not calls:
-                if cited:
-                    yield {"type": "cite", "citations": list(cited.values())}
+                full_ans = "".join(answer_chunks)
+                final_cites = []
+                for r in house_rules:
+                    if f"#{r['id']}" in full_ans or (len(house_rules) == 1 and ("家規" in full_ans or "本桌約定" in full_ans)):
+                        final_cites.append(
+                            {"source": f"house:{r['id']}", "title": f"本桌家規 #{r['id']}", "cited_text": _house_text(r)}
+                        )
+                final_cites.extend(cited.values())
+                if final_cites:
+                    yield {"type": "cite", "citations": final_cites}
                 finished = True
                 break
             yield {"type": "status", "text": "查規則書中…"}
@@ -695,3 +709,59 @@ def explain_stream(game: dict, step: dict, times: int = 1, previous_text: str = 
     except (anthropic.AnthropicError, TypeError) as e:
         log.exception("explain failed")
         yield {"type": "error", "text": _friendly_api_error(e)}
+
+
+def check_house_rule(game: dict, draft: str, existing_rules: list[dict]) -> dict:
+    """整理口語家規草稿、搜尋對應原規則，並檢查是否與現有家規衝突。"""
+    draft = draft.strip()
+    index = get_index(game["id"], store.game_dir(game["id"]))
+    hits = index.search(draft, k=4) if index is not None else []
+    hits_text = "\n\n".join(f"[{chunk_title(h)}]\n{h['text']}" for h in hits) or "（找不到相關規則書段落）"
+    active_rules = [r for r in existing_rules if r.get("enabled")]
+    rules_text = "\n".join(f"- #{r['id']}：{r['text']}" for r in active_rules) or "（目前沒有其他啟用的家規）"
+    prompt = (
+        f"<家規草稿>\n{draft}\n</家規草稿>\n\n"
+        f"<現有啟用家規>\n{rules_text}\n</現有啟用家規>\n\n"
+        f"<相關規則書段落>\n{hits_text}\n</相關規則書段落>"
+    )
+    system = prompts.HOUSE_CHECK_SYSTEM.format(game=game["name"])
+    try:
+        if _use_gemini():
+            from google.genai import types
+
+            resp = _gemini().models.generate_content(
+                model=_gemini_model(),
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system,
+                    response_mime_type="application/json",
+                    response_json_schema=prompts.HOUSE_CHECK_SCHEMA,
+                ),
+            )
+            return json.loads((resp.text or "").strip())
+
+        with client().beta.messages.stream(
+            model=config.MODEL,
+            max_tokens=2000,
+            betas=BETAS,
+            fallbacks="default",
+            system=system,
+            output_config={
+                "effort": "low",
+                "format": {"type": "json_schema", "schema": prompts.HOUSE_CHECK_SCHEMA},
+            },
+            messages=[{"role": "user", "content": prompt}],
+        ) as stream:
+            final = stream.get_final_message()
+        fb = _last_fallback(final.content)
+        raw = "".join(b.text for i, b in enumerate(final.content) if i > fb and b.type == "text")
+        return json.loads(raw)
+    except Exception as e:
+        log.warning("check_house_rule fallback due to error: %s", e)
+        fallback_override = f"{chunk_title(hits[0])}：{hits[0]['text'][:60]}…" if hits else "規則書未明確提及"
+        return {
+            "polished_text": draft,
+            "overrides_guess": fallback_override,
+            "conflicts": [],
+            "fallback_error": _friendly_gemini_error(e) if _use_gemini() else _friendly_api_error(e),
+        }
