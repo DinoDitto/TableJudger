@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import time
 import uuid
@@ -66,8 +65,9 @@ def index():
 @app.get("/api/health")
 def health():
     return {
+        "provider": config.PROVIDER,
         "model": config.MODEL,
-        "api_key_env": bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN")),
+        "api_key_env": config.API_KEY_SET,
         "embedding": Embedder.status(),
     }
 

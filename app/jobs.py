@@ -12,6 +12,8 @@ import threading
 from pathlib import Path
 
 from . import llm, store
+
+PROVIDER_NAME = {"gemini": "Gemini", "claude": "Claude"}[llm.PROVIDER]
 from .ingest import IngestError, ingest_pdf, render_page_image
 from .retrieval import GameIndex, drop_index
 from .transcribe import chunk_transcript, transcribe
@@ -79,16 +81,16 @@ def run_index(game_id: str) -> None:
         store.update_game(game_id, status="indexing", status_detail=detail, error=None)
 
     def ocr(pdf_path: Path, page_no: int) -> str:
-        """沒有文字層的頁面交給 Claude 辨識；結果依檔案內容雜湊快取，重建索引不會重複付費。"""
+        """沒有文字層的頁面交給模型看圖辨識；結果依檔案內容雜湊快取，重建索引不會重複付費。"""
         digest = hashlib.sha1(pdf_path.read_bytes()).hexdigest()[:16]
         cache = gdir / "ocr" / f"{digest}_p{page_no}.txt"
         if cache.exists():
             return cache.read_text(encoding="utf-8")
-        status(f"用 Claude 辨識圖片文字：{pdf_path.name} 第 {page_no} 頁")
+        status(f"用 {PROVIDER_NAME} 辨識圖片文字：{pdf_path.name} 第 {page_no} 頁")
         try:
             text = llm.ocr_page(render_page_image(pdf_path, page_no), pdf_path.stem, page_no)
         except llm.TurnError as e:
-            raise IngestError(f"{pdf_path.name} 第 {page_no} 頁是圖片，需要 Claude 辨識文字，但失敗了：{e}") from e
+            raise IngestError(f"{pdf_path.name} 第 {page_no} 頁是圖片，需要 {PROVIDER_NAME} 辨識文字，但失敗了：{e}") from e
         cache.parent.mkdir(exist_ok=True)
         cache.write_text(text, encoding="utf-8")
         return text

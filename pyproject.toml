@@ -7,6 +7,7 @@ dependencies = [
     "anthropic>=2.20.0",
     "fastapi>=0.168.0",
     "faster-whisper>=1.2.1",
+    "google-genai>=1.50",
     "jieba>=0.42.1",
     "numpy>=2.5.5",
     "opencc-python-reimplemented>=0.1.7",

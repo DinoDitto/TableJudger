@@ -1362,7 +1362,7 @@ async function renderBook() {
     `狀態：${esc({ ready: "就緒", indexing: "建立索引中", error: "錯誤", empty: "沒有檔案" }[g.status] || g.status)}${g.status_detail ? `（${esc(g.status_detail)}）` : ""}`,
     `${g.page_count} 頁 · ${g.chunk_count} 個段落${g.media?.length ? `（含教學錄音逐字稿）` : ""}`,
     `檢索：BM25 關鍵字${g.embed_model ? ` + 向量（${esc(g.embed_model)}）` : "（未使用向量）"}`,
-    h ? `模型：${esc(h.model)}${h.api_key_env ? "" : "（未偵測到 ANTHROPIC_API_KEY 環境變數）"}` : "",
+    h ? `模型：${esc(h.model)}${h.api_key_env ? "" : `（未偵測到 ${h.provider === "gemini" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY"} 環境變數）`}` : "",
     emb?.error ? `向量模型錯誤：${esc(emb.error)}` : "",
   ]
     .filter(Boolean)

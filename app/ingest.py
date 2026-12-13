@@ -118,7 +118,7 @@ def extract_pages(pdf_path: Path, label: str) -> list[Page]:
 
 
 def render_page_image(pdf_path: Path, page_no: int, max_edge: int = 2576, max_tokens: int = 4700) -> bytes:
-    """把一頁轉成 JPEG 給 Claude 看。
+    """把一頁轉成 JPEG 給模型看。
 
     尺寸取模型能看清楚的上限（長邊 2576px、約 4784 個視覺 token，
     token 數 = ceil(寬/28) × ceil(高/28)），規則書字小，解析度越高辨識越準。
