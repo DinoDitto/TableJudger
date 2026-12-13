@@ -9,11 +9,45 @@ wheels/
 # Virtual environments
 .venv
 
-# TableJudger
+# 工具快取
+.ruff_cache/
+.pytest_cache/
+
+# 金鑰與憑證：.env 放 API 金鑰（.env.example 是範本，要上傳）
 .env
-data/
+.env.*
+!.env.example
+# HTTPS 憑證與私鑰。mkcert 預設把憑證產生在目前的資料夾，所以 *.pem、*.key 也排除
 certs/
+*.pem
+*.key
+
+# 使用者資料：上傳的規則書、錄音、逐字稿快取、索引、家規、回饋都在 data/
+data/
 
 # 測試素材：教學錄音含私人對話、規則書為市售遊戲翻拍，不放進版本庫
 references/
 rule_book/
+# 錄音檔放在哪裡都不上傳（和網頁接受的錄音格式一致）
+*.m4a
+*.mp3
+*.wav
+*.aac
+*.ogg
+*.oga
+*.opus
+*.webm
+*.flac
+*.mp4
+
+# 課程文件（提案書、報告等放在根目錄的 PDF）不上傳
+/*.pdf
+
+# 伺服器紀錄可能含提問內容；個人的 Claude Code 設定
+*.log
+.claude/settings.local.json
+
+# 作業系統產生的檔案
+Thumbs.db
+desktop.ini
+.DS_Store

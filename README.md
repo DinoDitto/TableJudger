@@ -10,11 +10,13 @@
 
 原則是**人決定，AI 給依據**：每個回答都附出處，規則書沒寫就直接說沒寫，不拿網路說法來補。
 
-> 期末專題：智慧人機互動 第 73 組（提案書見專案根目錄 PDF）。
+> 期末專題：智慧人機互動 第 73 組。
 
 ---
 
-## 安裝
+## 快速開始
+
+### 1. 安裝
 
 需要 [uv](https://docs.astral.sh/uv/) 和 Python 3.12（uv 會自動安裝）。
 
@@ -30,11 +32,14 @@ uv sync --extra gpu     # 有 NVIDIA 顯卡：加裝 CUDA 函式庫，錄音轉�
 | `BAAI/bge-m3` | 規則書向量檢索（中文） | 約 2.2 GB |
 | `faster-whisper large-v3` | 教學錄音轉逐字稿 | 約 3 GB |
 
-伺服器啟動後，向量模型會在背景先載入（只用 CPU 時約半分鐘），載完之後提問就不用再等它。
+### 2. 設定雲端模型：Gemini 或 Claude
 
-### 雲端模型：Gemini 或 Claude
+裁判、教學、聽不懂、圖片辨識這四個功能會呼叫雲端模型，可以選 **Gemini**（預設）或 **Claude**，其他部分都在本機執行。先把 `.env.example` 複製成 `.env`，金鑰填在 `.env`（這個檔案不會進版本庫）：
 
-裁判、教學、聽不懂、圖片辨識這四個功能會呼叫雲端模型，可以選 **Gemini**（預設）或 **Claude**，其他部分都在本機執行。先把 `.env.example` 複製成 `.env`：
+```bash
+copy .env.example .env    # Windows 命令提示字元
+cp .env.example .env      # macOS、Linux
+```
 
 **Gemini**：到 [Google AI Studio](https://aistudio.google.com/apikey) 建立 API 金鑰，填進 `.env` 的 `GEMINI_API_KEY`。預設模型是 `gemini-3.8-flash`。想換模型（例如 Gemini 4 系列），先列出你的金鑰能用的模型，再在 `.env` 設定 `TJ_MODEL`：
 
@@ -52,9 +57,9 @@ uv run python -m app.cli models
 | 被安全機制拒答時 | 顯示錯誤 | 自動改用備援模型 |
 | 免費額度 | 有（有每分鐘、每天的上限） | 無 |
 
-> **隱私**：Gemini 的免費方案，Google 可能會用送出的內容改進產品。裁判與教學會送出規則書文字與教學錄音的**逐字稿片段**；錄音含私人對話的話，請改用付費方案，或先確認逐字稿內容。
+> **隱私**：Gemini 的免費方案，Google 可能會用送出的內容改進產品。產生教學時會送出規則書全文和**完整的**教學錄音逐字稿；裁判只送出查到的段落。錄音含私人對話的話，請改用付費方案，或先確認逐字稿內容。
 
-## 啟動
+### 3. 啟動
 
 ```bash
 uv run main.py                    # http://localhost:8000
@@ -62,12 +67,20 @@ uv run main.py --host 0.0.0.0     # 讓同一個 Wi-Fi 的手機連進來
 uv run main.py --ssl              # HTTPS（手機要用麥克風必須是 HTTPS）
 ```
 
+伺服器啟動後，向量模型會在背景先載入（只用 CPU 時約半分鐘），載完之後提問就不用再等它。
+
 **手機語音提問需要 HTTPS**：瀏覽器只在安全連線下開放麥克風。可以用 [mkcert](https://github.com/FiloSottile/mkcert) 產生憑證放到 `certs/cert.pem`、`certs/key.pem` 再加 `--ssl`，或用 ngrok、Cloudflare Tunnel 這類通道服務。電腦上用 `localhost` 開不需要 HTTPS。語音辨識與朗讀使用瀏覽器內建的 Web Speech API，建議用 Chrome。
 
 ## Demo：爆炸貓
 
-1. 首頁「新增遊戲」：名稱填「爆炸貓」，規則書選 `rule_book/爆炸貓規則說明書.pdf`，教學錄音選 `references/` 裡的兩個 m4a。
-2. 等待讀取。規則書是拍照的圖片頁，會交給雲端模型辨識文字；兩段錄音（共約 70 分鐘）在本機轉成逐字稿，有 NVIDIA 顯卡約數分鐘，只用 CPU 會要一個小時以上。
+`rule_book/`（市售規則書）和 `references/`（含私人對話的教學錄音）不在版本庫裡，請向組員拿。手邊沒有的話，可以先產生一份虛構桌遊《星港商隊》的規則書來試，檔案會存在 `data/sample/星港商隊規則書.pdf`：
+
+```bash
+uv run python scripts/make_sample_rulebook.py
+```
+
+1. 首頁「新增遊戲」：名稱填「爆炸貓」，規則書選 `rule_book/炸彈貓規則書_重製版.pdf`，教學錄音選 `references/` 裡的兩個 m4a。
+2. 等待讀取。這份規則書是沒有文字層的圖片頁，會交給雲端模型辨識文字；兩段錄音（共約 70 分鐘）在本機轉成逐字稿，有 NVIDIA 顯卡約數分鐘，只用 CPU 會要一個小時以上。
 3. 「教學」頁跑完五個步驟，試試「聽不懂」，展開下方的「對局常見問題」。
 4. 「裁判」頁按住按鈕問：「休想卡可以擋拆除卡嗎？」，再點回答裡紫色的「錄音」出處聽老師原音。
 5. 按「判錯了」→ 存成家規（例如錄音裡大家討論過的「休想可以擋拆除」），再問一次同樣的問題，判定會改成依家規。
@@ -88,26 +101,242 @@ uv run python -m app.cli transcribe references/講解與規則.m4a references/�
 
 至少要有一份規則書；錄音是補充用的。規則一律以規則書為準，錄音只用來學「怎麼講比較好懂」和「大家常卡在哪裡」。錄音裡的說法如果和規則書衝突，會以規則書為準並提醒；只有錄音提到、規則書沒寫的，信心最多標「中」。
 
-## 架構
+## 系統架構
+
+系統分成三塊：瀏覽器裡的網頁、在自己電腦上執行的 FastAPI 伺服器，以及雲端大型語言模型。讀 PDF、錄音轉文字、檢索都在本機完成，雲端模型只負責看懂與產生文字。
+
+### 技術架構圖
+
+```mermaid
+flowchart TB
+    subgraph device["使用者裝置：手機或電腦的 Chrome"]
+        ui["網頁介面<br/>HTML、CSS、JavaScript"]
+        speech["Web Speech API<br/>語音提問、朗讀回答"]
+        player["audio 播放器<br/>從出處播放錄音"]
+        ui ~~~ speech ~~~ player
+    end
+
+    subgraph server["本機伺服器：Python 3.12、FastAPI、Uvicorn"]
+        api["REST API<br/>SSE 串流回答"]
+        worker["背景工作執行緒<br/>建立索引、產生教學"]
+        api ~~~ worker
+    end
+
+    subgraph local["本機 AI 與文件處理"]
+        pdf["PyMuPDF<br/>讀 PDF、頁面轉圖片"]
+        asr["faster-whisper<br/>錄音轉逐字稿"]
+        bm25["jieba 斷詞＋BM25<br/>關鍵字檢索"]
+        emb["bge-m3<br/>向量檢索"]
+        pdf ~~~ bm25
+        asr ~~~ emb
+    end
+
+    subgraph cloud["雲端模型：TJ_PROVIDER 擇一"]
+        gemini["Google Gemini<br/>預設 gemini-3.8-flash"]
+        claude["Anthropic Claude<br/>預設 claude-opus-5-5"]
+    end
+
+    disk[("data/<br/>JSON、向量<br/>原始檔案")]
+
+    device <-->|"HTTP／HTTPS"| server
+    server --> local
+    server <-->|"文字與圖片頁<br/>音檔不上傳"| cloud
+    server <--> disk
+
+    style cloud stroke-dasharray: 6 4
+```
+
+- **音檔不離開這台電腦**：錄音在本機轉成逐字稿，送到雲端的只有文字和規則書的圖片頁。
+- **雲端模型用在四件事**：辨識圖片頁的文字、產生 5 分鐘教學、「聽不懂」時換個講法、裁判問答。兩家後端提供同樣的介面（`app/llm.py`），換模型只要改 `TJ_PROVIDER`。
+- **檢索同時用關鍵字和向量**：卡牌名稱這類專有名詞靠 BM25 比對字面，換句話說的問題靠 bge-m3 找意思相近的段落，再用 RRF 合併兩邊的排名。
+
+### 前後端架構圖
+
+```mermaid
+flowchart TB
+    subgraph fe["前端 static/：不用建置的單頁網頁"]
+        view["index.html、style.css<br/>shiba.js<br/>畫面、主題、吉祥物"]
+        app["app.js<br/>路由、狀態、畫面<br/>呼叫 API、讀 SSE"]
+        browser["瀏覽器 API<br/>Web Speech、audio<br/>localStorage"]
+    end
+
+    subgraph be["後端 app/：FastAPI"]
+        main["main.py<br/>API 路由、上傳檢查<br/>裁判 session"]
+        jobs["jobs.py<br/>背景工作佇列"]
+        ingest["ingest.py<br/>PDF 解析、切段"]
+        transcribe["transcribe.py<br/>錄音轉逐字稿"]
+        models["llm.py → llm_gemini.py<br/>或 llm_claude.py<br/>裁判、教學、重講、辨識"]
+        prompts["prompts.py<br/>llm_common.py<br/>提示詞、出處格式"]
+        retrieval["retrieval.py<br/>BM25＋bge-m3<br/>RRF 融合"]
+        store["store.py<br/>讀寫遊戲資料"]
+    end
+
+    data[("data/games/<br/>遊戲 ID/")]
+    cloudapi(["Gemini API<br/>Claude API"])
+
+    app <-->|"REST API（JSON）<br/>SSE：裁判回答、聽不懂重講"| main
+    main --> jobs
+    main --> models
+    main --> store
+    jobs --> ingest
+    jobs --> transcribe
+    jobs -->|"建立索引"| retrieval
+    jobs -->|"圖片辨識、產生教學"| models
+    models --> prompts
+    models -->|"search_rules"| retrieval
+    models --> cloudapi
+    retrieval --> data
+    store --> data
+```
+
+- **前端**是純 HTML／CSS／JavaScript，不用建置。`app.js` 依網址（`#/` 是首頁，`#/g/遊戲 ID/分頁` 是遊戲頁）切換畫面，主題、朗讀開關和對局紀錄存在瀏覽器的 localStorage。
+- **裁判回答和「聽不懂」重講用 SSE 串流**，邊產生邊顯示；其他都是一般的 JSON API。
+- **讀規則書、產生教學這類要跑很久的工作**，由 `jobs.py` 的背景執行緒排隊處理，前端定時查詢進度並畫出步驟。
+
+### 裁判問答流程
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor P as 玩家
+    participant F as 前端<br/>app.js
+    participant B as 後端<br/>main.py、judge_turn
+    participant R as 檢索<br/>retrieval.py
+    participant C as 雲端模型<br/>Gemini／Claude
+
+    P->>F: 按住說話<br/>語音轉成文字
+    F->>B: POST /api/chat<br/>問題、對局紀錄
+    Note over B: 附上啟用中的家規
+    loop 每一趟，最多 TJ_MAX_TOOL_ROUNDS 趟
+        B->>C: 串流請求<br/>對話紀錄、search_rules 工具
+        alt 要查規則書
+            C-->>B: 呼叫 search_rules<br/>可以一次好幾個
+            B->>R: 每個關鍵字查一次
+            R-->>B: 各回傳最相關的 6 段
+            B-->>F: SSE search
+            Note over B,R: 段落附上出處，下一趟送回模型
+        else 開始回答
+            C-->>B: 串流回答文字
+            B-->>F: SSE text、cite（出處）
+        end
+    end
+    B-->>F: SSE done
+    F->>P: 顯示判定卡<br/>判定、信心、規則重點<br/>解釋、建議
+```
+
+- 模型自己決定要查什麼、查幾次；要查好幾件事時會在同一趟一起查，少等幾趟。
+- 每個問題都附上目前啟用的家規與對局紀錄，家規優先於規則書。
+- 出處：Claude 用 `search_result` 讓 API 產生逐句引用；Gemini 則是每個段落標上編號 [S1]，模型在句尾寫【S1】，後端在串流中把記號換成出處。
+
+### 讀取規則書的流程
+
+上傳後檔案先存進 `data/games/<遊戲 ID>/`，再由背景工作依序處理（就是讀取畫面上的步驟）：
+
+1. **讀取規則書**：PyMuPDF 讀出每一頁的文字並偵測標題；沒有文字層的頁面轉成圖片，交給雲端模型辨識。辨識結果依檔案內容快取，重建索引不會重複付費。
+2. **教學錄音轉文字**（有錄音才有這一步）：本機 faster-whisper 轉成附時間戳的逐字稿，再用 OpenCC 轉成台灣用字。結果依音檔內容快取。
+3. **建立搜尋索引**：規則書和逐字稿切成約 500 字一段，建立 BM25 關鍵字索引和 bge-m3 向量。
+4. **產生 5 分鐘教學**：把規則書全文和逐字稿交給雲端模型，依 JSON schema 產生五個步驟、對局常見問題和卡牌名稱。
+
+### API 一覽
+
+下表的 `…` 代表 `/api/games/{id}`。
+
+| 功能 | 方法與路徑 | 說明 |
+|---|---|---|
+| 遊戲 | `GET /api/games`、`POST /api/games` | 列出遊戲；新增遊戲並上傳規則書與錄音 |
+| | `GET …`、`DELETE …` | 遊戲資料與讀取進度；刪除遊戲 |
+| 檔案 | `POST …/files`、`DELETE …/files/{name}`、`DELETE …/media/{name}`、`POST …/reindex` | 加入或刪除檔案，之後自動重建索引 |
+| 出處 | `GET …/pages/{label}/{page}`、`GET …/media/{name}`、`GET …/media/{name}/transcript` | 規則書原文頁；播放錄音（可拖曳進度）；逐字稿 |
+| 檢索測試 | `GET …/search?q=` | 不經過 AI，直接看找到哪些段落 |
+| 教學 | `GET …/tutorial`、`POST …/tutorial` | 取得教學；重新產生教學 |
+| | `POST …/tutorial/explain` | 「聽不懂」重講（SSE） |
+| 裁判 | `POST /api/chat` | 裁判問答（SSE）；事件有 `session`、`checkpoint`、`status`、`search`、`text`、`cite`、`rollback`、`done`、`error` |
+| 回饋 | `POST /api/feedback` | 記錄判對或判錯 |
+| 家規 | `GET …/house_rules`、`POST …/house_rules`、`PATCH …/house_rules/{rule_id}`、`DELETE …/house_rules/{rule_id}`、`GET …/house_rules/export` | 新增、停用、刪除、匯出家規 |
+| 系統 | `GET /api/health` | 目前的模型、金鑰是否設定、向量模型狀態 |
+
+### 資料存放
+
+所有資料都在 `data/`（不會進版本庫）：
 
 ```
-瀏覽器（static/：純 HTML/CSS/JS，手機優先、大字高對比）
-  │  Web Speech API：按住說話 → 文字；回答 → 朗讀
-  ▼
-FastAPI（app/main.py）
-  ├─ ingest.py      PDF 解析、標題偵測、切段；圖片頁 → 雲端模型辨識
-  ├─ transcribe.py  教學錄音 → faster-whisper 逐字稿（GPU/CPU 自動選擇）
-  ├─ retrieval.py   BM25（jieba 斷詞）+ bge-m3 向量，RRF 融合排序
-  ├─ llm.py         依 TJ_PROVIDER 選擇後端：裁判（工具呼叫 search_rules + 出處）、教學（結構化輸出）、聽不懂、圖片辨識
-  │   ├─ llm_gemini.py  Gemini：出處編號【S1】→ 出處標籤
-  │   ├─ llm_claude.py  Claude：原生引用、備援模型
-  │   └─ llm_common.py  兩邊共用：送給模型的內容、出處格式
-  ├─ prompts.py     所有提示詞與教學 JSON 格式
-  ├─ jobs.py        背景工作：建立索引 → 產生教學
-  └─ store.py       data/games/<id>/：檔案、索引、教學、家規、回饋
+data/
+├─ games/<遊戲 ID>/
+│  ├─ meta.json          遊戲名稱、檔案清單、讀取狀態與進度
+│  ├─ files/             規則書 PDF（截圖會先合併成一份 PDF）
+│  ├─ media/             教學錄音
+│  ├─ ocr/               圖片頁的辨識結果快取
+│  ├─ pages.json         每一頁的文字（點出處時顯示）
+│  ├─ chunks.json        切好的段落
+│  ├─ embeddings.npy     段落向量（embed_model.txt 記錄用哪個向量模型）
+│  ├─ tutorial.json      5 分鐘教學
+│  ├─ house_rules.json   家規
+│  └─ feedback.jsonl     判對、判錯紀錄
+└─ cache/transcripts/    錄音逐字稿快取
 ```
 
-裁判流程：每個問題都會附上目前啟用的家規與對局紀錄。模型自己決定要用哪些關鍵字查 `search_rules`（可以查好幾次；要查好幾件事時同一輪一起查，少等幾趟），查到的規則書段落、錄音段落、家規都附上出處傳回，前端把出處變成可點的標籤。Claude 用 `search_result` 讓 API 產生逐句引用；Gemini 則是每個段落標上編號 [S1]，模型在句尾寫【S1】，後端在串流中把記號換成出處。
+### 專案結構
+
+```
+main.py                 啟動伺服器（uv run main.py）
+app/
+├─ main.py              FastAPI 路由、上傳檢查、裁判 session
+├─ jobs.py              背景工作：建立索引 → 產生教學
+├─ ingest.py            PDF 解析、標題偵測、切段；截圖合併成 PDF
+├─ transcribe.py        教學錄音 → faster-whisper 逐字稿（GPU／CPU 自動選擇）
+├─ retrieval.py         BM25（jieba 斷詞）＋ bge-m3 向量，RRF 融合排序
+├─ llm.py               依 TJ_PROVIDER 選擇 Gemini 或 Claude 後端
+├─ llm_gemini.py        Gemini：出處編號【S1】→ 出處標籤
+├─ llm_claude.py        Claude：原生引用、備援模型
+├─ llm_common.py        兩邊共用：送給模型的內容、出處格式
+├─ prompts.py           所有提示詞與教學 JSON 格式
+├─ store.py             data/games/ 的讀寫
+├─ config.py            設定（環境變數與 .env）
+└─ cli.py               命令列工具
+static/
+├─ index.html           畫面骨架
+├─ app.js               前端邏輯
+├─ shiba.js             柴犬吉祥物
+├─ style.css            樣式、深淺主題、動畫
+└─ logo.svg 等圖示
+tests/                  離線測試（不需要 API 金鑰）
+scripts/                make_sample_rulebook.py：產生虛構桌遊的測試規則書
+```
+
+## 設定
+
+都寫在 `.env`，全部選填，說明見 `.env.example`：
+
+| 變數 | 預設 | 說明 |
+|---|---|---|
+| `GEMINI_API_KEY` | 無 | Gemini 金鑰 |
+| `ANTHROPIC_API_KEY` | 無 | Claude 金鑰；用 `ant auth login` 登入就不用填 |
+| `TJ_PROVIDER` | 自動 | `gemini` 或 `claude` |
+| `TJ_MODEL` | `gemini-3.8-flash` / `claude-opus-5-5` | 模型名稱 |
+| `TJ_EFFORT_JUDGE` / `_TUTORIAL` / `_EXPLAIN` / `_OCR` | medium / medium / low / low | 思考深度，越高越準但越慢越貴；Gemini 對應 thinking_level（xhigh、max 視為 high；設成 `off` 交給模型預設） |
+| `TJ_MAX_TOOL_ROUNDS` | `8` | 一個問題最多和模型來回幾趟 |
+| `TJ_EMBED_MODEL` | `BAAI/bge-m3` | 向量模型；`TJ_USE_EMBEDDINGS=0` 只用關鍵字檢索 |
+| `TJ_TOP_K` / `TJ_CHUNK_CHARS` | `6` / `500` | 每次查詢回傳幾段；每段大約幾個字 |
+| `TJ_WHISPER_MODEL` / `TJ_WHISPER_DEVICE` | `large-v3` / `auto` | 錄音轉文字模型與裝置 |
+| `TJ_DATA_DIR` | `./data` | 資料位置 |
+
+**回答速度**：每個問題至少要和雲端模型來回兩趟（先決定查什麼，查完再回答），每趟都會先思考。想更快可以把 `TJ_EFFORT_JUDGE` 設成 `low`，但遇到複雜的規則互動可能判得差一點。
+
+## 測試與其他指令
+
+```bash
+uv run python tests/test_gemini_mock.py               # Gemini 後端離線測試（不需要 API 金鑰）
+uv run python tests/test_judge_mock.py                # Claude 後端離線測試（不需要 API 金鑰）
+uv run python -m app.cli add "遊戲名稱" 規則書.pdf      # 不開網頁，直接匯入規則書並建立索引
+uv run python -m app.cli list                         # 列出遊戲
+uv run python -m app.cli search <game_id> "攻擊卡"     # 不經過 AI，直接看檢索結果
+uv run python -m app.cli tutorial <game_id>           # 重新產生教學
+uv run python -m app.cli models                       # 列出你的金鑰能用的模型
+```
+
+網頁「規則書」頁也有檢索測試，可以檢查 RAG 找到哪些段落。
+
+## 提案項目對照
 
 | 提案項目 | 優先級 | 對應 |
 |---|---|---|
@@ -120,34 +349,9 @@ FastAPI（app/main.py）
 | 拍照辨識 | P2 | 規則書照片／截圖辨識（桌面局面辨識尚未實作） |
 | 教學錄音歸納（額外） | — | 老師講法、對局常見問題、錄音更正、出處可播放原音 |
 
-## 其他指令
+## 隱私與注意事項
 
-```bash
-uv run python -m app.cli list                       # 列出遊戲
-uv run python -m app.cli search <game_id> "攻擊卡"   # 不經過 AI，直接看檢索結果
-uv run python -m app.cli tutorial <game_id>         # 重新產生教學
-uv run python -m app.cli models                      # 列出你的金鑰能用的模型
-uv run python tests/test_gemini_mock.py             # Gemini 後端離線測試（不需要 API 金鑰）
-uv run python tests/test_judge_mock.py              # Claude 後端離線測試（不需要 API 金鑰）
-```
-
-網頁「規則書」頁也有檢索測試，可以檢查 RAG 找到哪些段落。
-
-## 設定
-
-都寫在 `.env`，全部選填，說明見 `.env.example`：
-
-| 變數 | 預設 | 說明 |
-|---|---|---|
-| `TJ_PROVIDER` | 自動 | `gemini` 或 `claude` |
-| `TJ_MODEL` | `gemini-3.8-flash` / `claude-opus-5-5` | 模型名稱 |
-| `TJ_EFFORT_JUDGE` / `_TUTORIAL` / `_EXPLAIN` / `_OCR` | medium / medium / low / low | 思考深度，越高越準但越慢越貴；Gemini 對應 thinking_level（xhigh、max 視為 high；設成 `off` 交給模型預設） |
-| `TJ_EMBED_MODEL` | `BAAI/bge-m3` | 向量模型；`TJ_USE_EMBEDDINGS=0` 只用關鍵字檢索 |
-| `TJ_WHISPER_MODEL` / `TJ_WHISPER_DEVICE` | `large-v3` / `auto` | 錄音轉文字模型與裝置 |
-| `TJ_DATA_DIR` | `./data` | 資料位置 |
-
-## 注意事項
-
-- 只處理使用者自行上傳的規則書與錄音；資料都存在本機 `data/`。送到雲端模型的只有規則書文字、截圖頁面、教學錄音的逐字稿片段與問題，音檔本身不會上傳。
+- 只處理使用者自行上傳的規則書與錄音，資料都存在本機 `data/`。送到雲端模型的是：問題、規則書文字與圖片頁、錄音逐字稿（產生教學時是完整逐字稿，裁判與「聽不懂」只送相關段落）。音檔本身不會上傳。
+- 這些不會進版本庫（見 `.gitignore`）：`.env`（金鑰）、`data/`（使用者資料）、`certs/` 與 `*.pem`（HTTPS 憑證與私鑰）、`references/` 與所有錄音檔、`rule_book/`（市售規則書）、根目錄的 PDF（課程文件）。
 - 語音轉文字有同音錯字（例如「洗混卡」被聽成「洗魂卡」）。系統會以規則書的名稱為準，逐字稿頁面也會標示「可能有錯字」。
 - 回答標「信心：低」時，請先看出處原文再決定。AI 只提供依據，最後由玩家決定。
