@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <!-- 背景浮水印用的柴犬剪影（坐姿，和 static/shiba.js 同一組路徑）。
+       style.css 拿它當 mask-image：顏色由 CSS 決定。這裡只管哪裡不透明：
+       身體全不透明；白色臉頰、胸口、耳朵內側半透明；眼睛、鼻子、嘴巴和輪廓縫挖空。 -->
+  <defs>
+    <clipPath id="face"><path d="M60 21C79 21 93 33 95 50C97 65 81 75 60 75C39 75 23 65 25 50C27 33 41 21 60 21Z" /></clipPath>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="120">
+      <rect width="120" height="120" fill="#fff" />
+      <g fill="#6b6b6b">
+        <path clip-path="url(#face)" d="M18 57C26 49 40 50.5 48 56.5C52 59.5 55 55.2 60 55.2C65 55.2 68 59.5 72 56.5C80 50.5 94 49 102 57V82H18Z" />
+        <path d="M48 70C45.5 83 48.5 98 60 104.5C71.5 98 74.5 83 72 70Z" />
+        <path d="M32.8 34.5C31 27 31.4 19.6 33.6 15.2C38.2 18 42.6 21.9 45.8 26.4Z" />
+        <path d="M87.2 34.5C89 27 88.6 19.6 86.4 15.2C81.8 18 77.4 21.9 74.2 26.4Z" />
+        <ellipse cx="46.5" cy="38.6" rx="3.4" ry="2.3" transform="rotate(-12 46.5 38.6)" />
+        <ellipse cx="73.5" cy="38.6" rx="3.4" ry="2.3" transform="rotate(12 73.5 38.6)" />
+      </g>
+      <g fill="#000">
+        <ellipse cx="47" cy="48" rx="3.9" ry="4.6" />
+        <ellipse cx="73" cy="48" rx="3.9" ry="4.6" />
+        <path d="M55 58.6C57.5 56.7 62.5 56.7 65 58.6C64.2 61.8 62 63.3 60 63.3C58 63.3 55.8 61.8 55 58.6Z" />
+      </g>
+      <g fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
+        <path stroke-width="2" d="M60 63.3V65M54.6 64.6C55.8 67.7 58.8 67.9 60 65C61.2 67.9 64.2 67.7 65.4 64.6" />
+        <!-- 頭和耳朵、身體之間的縫；尾巴捲的內圈；兩隻前腳 -->
+        <path stroke-width="2.4" d="M60 21C79 21 93 33 95 50C97 65 81 75 60 75C39 75 23 65 25 50C27 33 41 21 60 21Z" />
+        <path stroke-width="2.4" d="M96.5 94C90.5 94.6 89.5 87.5 94.6 86.4" />
+        <ellipse stroke-width="2.2" cx="49" cy="110" rx="7.5" ry="4.2" />
+        <ellipse stroke-width="2.2" cx="71" cy="110" rx="7.5" ry="4.2" />
+      </g>
+    </mask>
+  </defs>
+  <g mask="url(#cut)" fill="#000">
+    <path fill="none" stroke="#000" stroke-width="11" stroke-linecap="round" d="M83 100C76 87 83 74 95.5 76C106.5 78 106 93 96.5 94C90.5 94.6 89.5 87.5 94.6 86.4" />
+    <path d="M40 66C35 79 33 95 35 107C36.5 112 45 113.5 60 113.5C75 113.5 83.5 112 85 107C87 95 85 79 80 66Z" />
+    <ellipse cx="49" cy="110" rx="7.5" ry="4.2" />
+    <ellipse cx="71" cy="110" rx="7.5" ry="4.2" />
+    <path d="M28.5 41C25 29 26 16 30.5 9.5C38.5 12.5 46.5 19.5 52 27Z" />
+    <path d="M91.5 41C95 29 94 16 89.5 9.5C81.5 12.5 73.5 19.5 68 27Z" />
+    <path d="M60 21C79 21 93 33 95 50C97 65 81 75 60 75C39 75 23 65 25 50C27 33 41 21 60 21Z" />
+  </g>
+</svg>

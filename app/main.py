@@ -131,7 +131,7 @@ async def _save_uploads(game_id: str, files: list[UploadFile], need_rulebook: bo
 
 
 def _reindex(game_id: str) -> dict:
-    store.update_game(game_id, status="indexing", status_detail="排隊中…")
+    store.update_game(game_id, status="indexing", status_detail="排隊中…", status_stage="queue", status_progress=None)
     jobs.enqueue("index", game_id)
     return store.get_game(game_id)
 

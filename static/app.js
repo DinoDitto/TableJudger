@@ -103,6 +103,69 @@ function formError(form, msg = "") {
 
 const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+/* ============================== 動畫小元件 ============================== */
+/** 讓重畫的動畫接續下去：依目前時間算出負的 animation-delay。
+    回答串流、進度輪詢都會重畫畫面，新元素一出現就和舊的同步，看起來不會跳回開頭。 */
+const phase = (period, offset = 0) => -Math.round((((performance.now() - offset) % period) + period) % period);
+
+// 一個腳印：腳趾朝上，中心在 (0, 0)
+const PAW =
+  `<path d="M0 .6c-2.6 0-4.4 1.9-4.4 3.7 0 1.4 1.1 2.1 2.3 2.1.9 0 1.4-.5 2.1-.5s1.2.5 2.1.5c1.2 0 2.3-.7 2.3-2.1 0-1.8-1.8-3.7-4.4-3.7z"/>` +
+  [[-4.2, -1.5, -22], [-1.5, -4.1, -7], [1.5, -4.1, 7], [4.2, -1.5, 22]]
+    .map(([x, y, r]) => `<ellipse cx="${x}" cy="${y}" rx="1.45" ry="1.9" transform="rotate(${r} ${x} ${y})"/>`)
+    .join("");
+
+/** 腳印轉圈：腳印圍成一圈、左右腳交錯，依順時針亮起，像柴犬繞著圈走（一圈 1.6 秒，和 CSS 一致）。
+    big：圍著柴犬的大圈，8 個細緻的腳印；平常的小轉圈只有 6 個、腳印放大，在 24px 也看得出來。 */
+function paws(big = false) {
+  const n = big ? 8 : 6;
+  const [rIn, rOut, scale] = big ? [39, 43, 1] : [33, 37, 2];
+  let g = "";
+  for (let i = 0; i < n; i++) {
+    const left = i % 2 === 0;
+    g +=
+      `<g transform="rotate(${(i * 360) / n}) translate(0 ${left ? -rIn : -rOut}) rotate(${left ? 80 : 100}) scale(${scale})">` +
+      `<g class="pw" style="animation-delay:${phase(1600, (i * 1600) / n)}ms">${PAW}</g></g>`;
+  }
+  return `<svg class="paws${big ? " big" : ""}" viewBox="-50 -50 100 100" aria-hidden="true" focusable="false">${g}</svg>`;
+}
+
+/** 依序跳動的三個點（螢幕閱讀器不念）。 */
+const dots = () =>
+  `<span class="dots" aria-hidden="true">${[0, 1, 2].map((k) => `<i style="animation-delay:${phase(1200, k * 150)}ms"></i>`).join("")}</span>`;
+
+/** 把 root 裡的 <div data-shiba="表情" data-size="像素"> 換成柴犬（static/shiba.js）。 */
+function mountShibas(root = document) {
+  for (const el of $$("[data-shiba]", root)) {
+    el.innerHTML = shibaSVG(el.dataset.shiba, +el.dataset.size || 0);
+    el.removeAttribute("data-shiba");
+  }
+}
+
+// 「已經 42 秒」：有 [data-since] 的元素每秒更新一次，畫面上沒有了就自己停
+let clockTimer = null;
+const fmtElapsed = (s) => {
+  s = Math.max(0, Math.floor(s));
+  return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, "0")} 秒`;
+};
+const sinceHtml = (ts) => `<span data-since="${+ts || 0}">${fmtElapsed(Date.now() / 1000 - ts)}</span>`;
+function startClock() {
+  if (clockTimer) return;
+  clockTimer = setInterval(() => {
+    const els = $$("[data-since]");
+    if (!els.length) {
+      clearInterval(clockTimer);
+      clockTimer = null;
+      return;
+    }
+    for (const el of els) el.textContent = fmtElapsed(Date.now() / 1000 - +el.dataset.since);
+  }, 1000);
+}
+
+// 哨子：裁判分頁的圖示，也是回答卡片右上角的「花色」
+const WHISTLE_PATH = `<path d="M9 8.5h10.5a1.5 1.5 0 011.5 1.5v1.5a1.5 1.5 0 01-1.5 1.5h-5.1A5.5 5.5 0 119 8.5z" /><circle cx="9" cy="14" r="1.6" /><path d="M5.4 9.9L3 6.8" />`;
+const SUIT = `<svg class="suit" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${WHISTLE_PATH}</svg>`;
+
 let sheetOpener = null;
 function openSheet(html) {
   const sheet = $("#sheet");
@@ -339,7 +402,7 @@ function highlightTerms(root) {
   if (!termMatcher || !root) return;
   const { re, color } = termMatcher;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (n.parentElement?.closest("button, input, textarea, .term, .trail") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    acceptNode: (n) => (n.parentElement?.closest("button, input, textarea, .term, .card-head") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
   const hits = [];
   for (let n; (n = walker.nextNode()); ) {
@@ -400,11 +463,15 @@ async function refreshGames() {
           (g) => `<button class="game-card" data-id="${g.id}">
             <span><strong>${esc(g.name)}</strong>
             <span class="meta">${g.files.length} 個檔案 · ${g.page_count || 0} 頁${g.media?.length ? ` · ${g.media.length} 段錄音` : ""}</span></span>
-            <span class="state ${g.status}">${{ ready: "可以開始", indexing: "讀取中…", error: "發生錯誤", empty: "沒有檔案" }[g.status] || g.status}</span>
+            <span class="state ${g.status}">${
+              g.status === "indexing"
+                ? `${paws()}${esc(shortStage(g))}`
+                : { ready: "可以開始", error: "發生錯誤", empty: "沒有檔案" }[g.status] || esc(g.status)
+            }</span>
           </button>`
         )
         .join("")
-    : `<p class="muted" style="padding:0 .25rem">還沒有遊戲。從下面上傳第一本規則書吧。</p>`;
+    : `<div class="home-empty">${shibaSVG("wave", 120)}<p class="big">還沒有遊戲</p><p class="muted">從下面上傳第一本規則書，柴犬裁判幫你讀。</p></div>`;
   $$(".game-card", el).forEach((b) => (b.onclick = () => (location.hash = `#/g/${b.dataset.id}/teach`)));
   if (state.games.some((g) => g.status === "indexing")) schedule(refreshGames, 2500);
 }
@@ -414,7 +481,7 @@ $("#new-game").onsubmit = async (e) => {
   const form = e.target;
   const btn = $("button[type=submit]", form);
   btn.disabled = true;
-  btn.textContent = "上傳中…";
+  btn.innerHTML = `${paws()}上傳中…`;
   formError(form);
   try {
     const g = await api("/api/games", { method: "POST", body: uploadData(form) });
@@ -453,6 +520,7 @@ async function openGame(id, tab) {
     });
     buildTerms();
     $("#thread").innerHTML = EMPTY_THREAD;
+    mountShibas($("#thread"));
     $("#game-name").textContent = game.name;
     $("#house-export").href = `/api/games/${id}/house_rules/export`;
     updateWrongLatest();
@@ -478,6 +546,7 @@ function setTab(tab) {
     else b.removeAttribute("aria-current");
   });
   $("#composer").hidden = !(tab === "judge" || tab === "teach");
+  renderStatus(); // 教學頁有完整的進度步驟，上方的精簡版要收起來
   if (tab === "teach") renderTeach();
   if (tab === "house") renderHouse();
   if (tab === "book") renderBook();
@@ -518,16 +587,118 @@ async function tick() {
   }
 }
 
+/* ============================== 讀取進度 ============================== */
+// 後端 jobs.py 的 status_stage 對應到畫面上的步驟
+const STAGE_STEP = { queue: "book", pdf: "book", ocr: "book", audio: "audio", embed: "index" };
+const STEP_SR = { done: "已完成", active: "進行中", todo: "還沒開始", error: "失敗" };
+
+/** 首頁卡片上的短狀態，例如「辨識圖片 1/2」。 */
+function shortStage(g) {
+  const pct = g.status_progress != null ? ` ${Math.round(g.status_progress * 100)}%` : "";
+  const page = (g.status_detail || "").match(/第 (\d+)\/(\d+) 頁/);
+  return (
+    {
+      queue: "排隊中",
+      pdf: "解析 PDF",
+      ocr: page ? `辨識圖片 ${page[1]}/${page[2]}` : "辨識圖片",
+      audio: `錄音轉文字${pct}`,
+      embed: `建立索引${pct}`,
+    }[g.status_stage] || "讀取中"
+  );
+}
+
+/** 從上傳到教學做好的步驟。每步 { name, state: done|active|todo|error, detail（已跳脫的 HTML）, progress（0～1，不知道時 null） }。 */
+function progressSteps() {
+  const g = state.game;
+  const t = state.tutorial || {};
+  const media = g.media || [];
+  const steps = [
+    { key: "book", name: "讀取規則書" },
+    ...(media.length ? [{ key: "audio", name: "教學錄音轉文字" }] : []),
+    { key: "index", name: "建立搜尋索引" },
+    { key: "tutorial", name: "產生 5 分鐘教學" },
+  ];
+  let cur = steps.length - 1; // 進行中的那一步，之前的都做完了
+  let curState = "active";
+  if (g.status === "indexing") cur = steps.findIndex((s) => s.key === (STAGE_STEP[g.status_stage] || "book"));
+  else if (t.status === "ready") cur = steps.length;
+  else if (t.status === "error") curState = "error";
+  else if (t.status !== "generating") curState = "todo";
+  const failed = media.filter((m) => m.error).length;
+  steps.forEach((s, i) => {
+    s.state = i < cur ? "done" : i === cur ? curState : "todo";
+    s.progress = null;
+    s.detail = "";
+    if (s.state === "active" && s.key === "tutorial") {
+      s.detail = `${t.updated_at ? `已經 ${sinceHtml(t.updated_at)}，` : ""}通常要 30 秒到 2 分鐘`;
+    } else if (s.state === "active") {
+      s.detail = esc((g.status_detail || "處理中…").replace(/^教學錄音轉文字：/, ""));
+      s.progress = g.status_progress ?? null;
+    } else if (s.state === "error") {
+      s.detail = esc(t.error || "");
+    } else if (s.state === "done" && g.status === "ready") {
+      s.detail = esc(
+        {
+          book: g.page_count ? `共 ${g.page_count} 頁` : "",
+          audio: `${media.length} 段錄音${failed ? `，${failed} 段轉文字失敗` : ""}`,
+          index: g.chunk_count ? `${g.chunk_count} 個段落` : "",
+        }[s.key] || ""
+      );
+    }
+  });
+  return steps;
+}
+
+/** 進度步驟：做完的打勾、進行中的有腳印轉圈＋點點＋進度條、還沒到的變淡。 */
+function stepperHtml(steps) {
+  return `<ol class="stepper">${steps
+    .map((s, i) => {
+      const icon = { done: "✓", error: "!", active: paws() }[s.state] || i + 1;
+      const bar =
+        s.state !== "active"
+          ? ""
+          : s.progress == null
+            ? `<div class="bar indeterminate"><i style="animation-delay:${phase(1400)}ms"></i></div>`
+            : `<div class="bar"><i style="--p:${s.progress}"></i></div>`;
+      return `<li class="st ${s.state}"${s.state === "active" ? ' aria-current="step"' : ""}>
+        <span class="st-icon" aria-hidden="true">${icon}</span>
+        <div class="st-text"><div class="st-name">${s.name}${s.state === "active" ? dots() : ""}<span class="sr-only">（${STEP_SR[s.state]}）</span></div>
+        ${s.detail ? `<div class="st-detail">${s.detail}</div>` : ""}${bar}</div></li>`;
+    })
+    .join("")}</ol>`;
+}
+
+async function retryIndex() {
+  try {
+    state.game = await api(`/api/games/${state.game.id}/reindex`, { method: "POST" });
+    renderStatus();
+    if (state.tab === "teach") renderTeach();
+    tick();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+/** 遊戲頁上方的狀態列：讀取中（精簡版進度）、讀取失敗或提醒。教學頁有完整版，讀取中與失敗時這裡就不重複。 */
 function renderStatus() {
   const g = state.game;
   const el = $("#game-status");
-  el.classList.remove("error");
-  if (g.status === "indexing") {
-    el.textContent = `正在讀取規則書：${g.status_detail || "處理中…"}`;
+  const onTeach = state.tab === "teach";
+  el.className = "status-banner";
+  if (g.status === "indexing" && !onTeach) {
+    const steps = progressSteps();
+    const i = Math.max(0, steps.findIndex((s) => s.state === "active"));
+    const s = steps[i];
+    const overall = (i + (s.progress ?? 0.5)) / steps.length;
+    el.classList.add("progress");
+    el.innerHTML = `<div class="sb-row">${paws()}<div class="sb-text"><b>第 ${i + 1}/${steps.length} 步・${s.name}</b>${s.detail ? `<span class="muted">${s.detail}</span>` : ""}</div></div>
+      <div class="bar" role="progressbar" aria-label="讀取規則書的進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(overall * 100)}"><i style="--p:${overall.toFixed(3)}"></i></div>`;
     el.hidden = false;
-  } else if (g.status === "error") {
-    el.textContent = `讀取規則書失敗：${g.error}`;
+  } else if (g.status === "error" && !onTeach) {
     el.classList.add("error");
+    el.innerHTML = `${shibaSVG("confused", 56)}<div class="sb-text"><b>讀取規則書失敗</b><span>${esc(g.error || "")}</span>
+      <button class="btn" type="button" id="sb-retry">再試一次</button></div>`;
+    $("#sb-retry", el).onclick = retryIndex;
     el.hidden = false;
   } else if (g.status === "ready" && g.status_detail) {
     el.textContent = g.status_detail;
@@ -715,9 +886,15 @@ function newCard(question) {
   q.textContent = question;
   const el = document.createElement("article");
   el.className = "answer latest";
+  // card-head：思考過程＋右上角的哨子（內容變了才重畫）；answer-body：判定內容（串流時每一幀重畫）
+  el.innerHTML = `<div class="card-head"></div><div class="answer-body"></div>`;
   $$(".answer.latest", thread).forEach((a) => a.classList.remove("latest"));
   thread.append(q, el);
-  const card = { question, el, raw: "", cites: [], searches: [], status: "思考中…", done: false, error: null, cp: 0, cpCites: 0, feedback: null };
+  const card = {
+    question, el, head: $(".card-head", el), body: $(".answer-body", el),
+    raw: "", cites: [], steps: [], done: false, error: null, cp: 0, cpCites: 0, feedback: null,
+    headKey: "", thinkOpen: false, stampAt: 0,
+  };
   state.cards.push(card);
   renderCard(card);
   toBottom();
@@ -746,14 +923,20 @@ function onChatEvent(card, ev) {
     case "rollback":
       card.raw = card.raw.slice(0, card.cp);
       card.cites.length = card.cpCites;
+      card.steps.push({ kind: "retry" });
       break;
     case "status":
-      card.status = ev.text;
+      // 「查規則書中…」先佔一格，等 search 事件帶回查詢字和結果再補上
+      if (/查規則書/.test(ev.text)) {
+        if (card.steps.at(-1)?.kind !== "searching") card.steps.push({ kind: "searching" });
+      } else card.steps.push({ kind: "note", text: ev.text });
       break;
-    case "search":
-      card.searches.push(ev.query);
-      card.status = "整理答案中…";
+    case "search": {
+      const step = { kind: "search", q: ev.query, hits: ev.hits || [] };
+      if (card.steps.at(-1)?.kind === "searching") card.steps[card.steps.length - 1] = step;
+      else card.steps.push(step);
       break;
+    }
     case "text":
       card.raw += ev.text;
       break;
@@ -832,19 +1015,88 @@ function cardSpeech(card) {
   return [p.verdict, p.why].filter(Boolean).map(stripMarks).join("。");
 }
 
+/** 搜尋結果的標題縮短成 p.N 或「錄音 mm:ss」（標題格式見 llm_common.chunk_title）。 */
+function hitLabel(title = "") {
+  const a = title.match(/(\d{1,2}:\d{2}(?::\d{2})?)（教學錄音逐字稿）/);
+  if (a) return `錄音 ${a[1]}`;
+  const p = title.match(/p\.(\d+)/);
+  return p ? `p.${p[1]}` : title.split("｜")[0];
+}
+function hitsText(hits) {
+  if (!hits.length) return "沒有找到相關段落";
+  const labels = [...new Set(hits.map(hitLabel))];
+  return `找到 ${hits.length} 段：${labels.slice(0, 5).join("、")}${labels.length > 5 ? " 等" : ""}`;
+}
+
+/** 思考過程：只列真的發生的步驟（理解問題 → 查規則書 → 整理判定）。開始出現答案後收合成一行，可以點開。
+    回傳 key（內容摘要，用來判斷要不要重畫）與 html。 */
+function thinkView(card) {
+  const started = !!card.raw.trim() || card.done;
+  const items = [{ st: card.steps.length || started ? "done" : "active", text: "理解問題" }];
+  card.steps.forEach((s, k) => {
+    const last = k === card.steps.length - 1 && !started;
+    // 「查規則書中」沒等到結果就結束（出錯或中斷）時，不能打勾
+    if (s.kind === "searching") items.push(last ? { st: "active", text: "查規則書中" } : { st: "stop", text: "查規則書時中斷" });
+    else if (s.kind === "search") items.push({ st: "done", text: `查規則書「${s.q}」`, sub: hitsText(s.hits) });
+    else if (s.kind === "retry") items.push({ st: last ? "active" : "warn", text: last ? "格式有誤，重新整理中" : "重新整理過一次" });
+    else items.push({ st: "done", text: s.text });
+  });
+  const tail = card.steps.at(-1)?.kind;
+  if (!started && card.steps.length && tail !== "searching" && tail !== "retry") items.push({ st: "active", text: "整理判定中" });
+
+  const searches = card.steps.filter((s) => s.kind === "search");
+  const nHits = searches.reduce((n, s) => n + s.hits.length, 0);
+  const mood = items.at(-1).text === "查規則書中" ? "read" : "think"; // 查規則書時柴犬在翻書
+  const icon = { active: paws(), warn: "↻", stop: "!", done: "✓" };
+  const list = `<ol class="think-steps">${items
+    .map(
+      (it) => `<li class="${it.st}"><span class="ic" aria-hidden="true">${icon[it.st]}</span>
+        <span>${esc(it.text)}${it.st === "active" ? dots() : ""}${it.sub ? `<span class="hits">${esc(it.sub)}</span>` : ""}</span></li>`
+    )
+    .join("")}</ol>`;
+  const html = started
+    ? `<details class="think-log"><summary>思考過程：${
+        searches.length ? `查了 ${searches.length} 次，參考 ${nHits} 段` : items.some((it) => it.st === "stop") ? "查規則書時中斷" : "沒有查規則書"
+      }</summary>${list}</details>`
+    : `<div class="think"><div class="think-head">${shibaSVG(mood, 52)}<span>裁判思考中</span></div>${list}</div>`;
+  return { key: JSON.stringify([started, mood, items]), html };
+}
+
+const STAMP_MS = 450;
+/** 判定印章。串流時卡片每一幀都會重畫，所以記下開始蓋章的時間，用負的 delay 接續動畫；播完就固定不動。 */
+function stampHtml(card, conf) {
+  card.stampAt ||= performance.now();
+  const age = performance.now() - card.stampAt;
+  const style = age < STAMP_MS ? `animation-delay:-${Math.round(age)}ms` : "animation:none";
+  return `<span class="stamp ${conf}" style="${style}" aria-hidden="true">判定</span>`;
+}
+
 function renderCard(card) {
   const p = parseAnswer(card.raw);
+
+  const think = thinkView(card);
+  if (think.key !== card.headKey) {
+    card.headKey = think.key;
+    card.head.innerHTML = think.html + SUIT;
+    const det = $("details", card.head);
+    if (det) {
+      det.open = card.thinkOpen;
+      det.ontoggle = () => (card.thinkOpen = det.open);
+    }
+  }
+
+  // 卡片頂端的色帶跟著信心變色（等「高／中／低」出現才決定，串流中不會閃來閃去）
+  const conf = p.structured && /[高中低]/.test(p.conf || "") ? confClass(p.conf) : "";
+  card.el.classList.remove("conf-high", "conf-mid", "conf-low");
+  if (conf) card.el.classList.add(`conf-${conf}`);
+  card.el.classList.toggle("has-error", !!card.error);
+
   let html = "";
-
-  const trail = [];
-  if (!card.done) trail.push(`<span class="spin"></span>${esc(card.status || "思考中…")}`);
-  if (card.searches.length) trail.push("查了 " + card.searches.map((q) => `「${esc(q)}」`).join(" "));
-  if (trail.length) html += `<div class="trail">${trail.join(" · ")}</div>`;
-
   if (p.structured) {
     if (p.preface) html += `<div class="sec-body muted">${fmt(p.preface, card)}</div>`;
     if (p.verdict) html += `<div class="verdict">${fmt(p.verdict, card)}</div>`;
-    if (p.conf) html += `<span class="conf ${confClass(p.conf)}">信心：${esc(stripMarks(p.conf))}</span>`;
+    if (p.conf)
+      html += `<div class="conf-row"><span class="conf ${confClass(p.conf)}">信心：${esc(stripMarks(p.conf))}</span>${conf ? stampHtml(card, conf) : ""}</div>`;
     for (const [label, key] of [["規則重點", "rule"], ["解釋", "why"], ["建議", "tip"]]) {
       if (p[key]) html += `<div class="sec"><div class="sec-label">${label}</div><div class="sec-body">${fmt(p[key], card)}</div></div>`;
     }
@@ -852,7 +1104,9 @@ function renderCard(card) {
     html += `<div class="plain">${fmt(card.raw.trim(), card)}</div>`;
   }
   if (card.truncated) html += `<p class="muted">（回答過長被截斷）</p>`;
-  if (card.error) html += `<p class="error">${esc(card.error)}</p>`;
+  if (card.error)
+    html += `<div class="answer-error">${shibaSVG("confused", 72)}<div><p class="error">${esc(card.error)}</p>
+      <button class="btn" data-act="retry">再試一次</button></div></div>`;
 
   if (card.cites.length) {
     html += `<div class="sources"><div class="sec-label">依據原文</div>${card.cites
@@ -874,11 +1128,11 @@ function renderCard(card) {
     else if (card.feedback === "wrong") html += `<div class="confirmed" style="color:var(--house)">已標記判錯並處理</div>`;
     html += `<div class="answer-actions">
       ${card.feedback ? "" : `<button class="btn" data-act="ok">OK，照這樣玩</button><button class="btn danger-ghost" data-act="wrong">判錯了</button>`}
-      <button class="btn say" data-act="say" aria-label="念出來"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a5 5 0 010 7"/></svg></button>
+      <button class="btn say" data-act="say" aria-label="念出來"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5h3L12 5.5v13l-4.5-4h-3a1 1 0 01-1-1v-3a1 1 0 011-1z"/><path d="M15.5 9a4 4 0 010 6"/></svg></button>
     </div>`;
   }
-  card.el.innerHTML = html;
-  highlightTerms(card.el);
+  card.body.innerHTML = html;
+  highlightTerms(card.body);
 
   $$(".cite", card.el).forEach(
     (b) =>
@@ -916,6 +1170,7 @@ async function sendFeedback(card, verdict, correction = "") {
 
 function cardAction(card, act) {
   if (act === "say") return Speech.speak(cardSpeech(card));
+  if (act === "retry") return ask(card.question);
   if (act === "ok") {
     card.feedback = "ok";
     sendFeedback(card, "ok");
@@ -1019,26 +1274,63 @@ function openSaveHouseSheet(card, prefill, source) {
 }
 
 /* ============================== 5 分鐘教學 ============================== */
+/** 柴犬＋標題＋說明＋按鈕：空白與錯誤畫面共用。文字都會跳脫；按鈕的 id 是 t-act。 */
+function statePanel(mood, title, msg = "", btn = "", hint = "") {
+  return `<div class="panel state-panel">${shibaSVG(mood, 84)}<div class="state-text">
+    <p class="big">${esc(title)}</p>${msg ? `<p class="${mood === "confused" ? "error" : "muted"}">${esc(msg)}</p>` : ""}
+    ${hint ? `<p class="muted">${esc(hint)}</p>` : ""}${btn ? `<button class="btn primary" id="t-act">${esc(btn)}</button>` : ""}</div></div>`;
+}
+
+/** 讀取規則書、產生教學時的完整進度：腳印圍著柴犬轉圈＋步驟清單。
+    輪詢時只換步驟清單，柴犬和腳印圈留著，動畫才不會每兩秒重來一次。 */
+function renderLoading(body) {
+  const kind = state.game.status === "ready" ? "tutorial" : "index";
+  let panel = $(".loading-panel", body);
+  if (!panel || panel.dataset.kind !== kind) {
+    // 下方固定的提問列會蓋住畫面下半部，所以柴犬放在標題旁邊，步驟清單才排得進第一個畫面
+    const tut = kind === "tutorial";
+    body.innerHTML = `<div class="panel loading-panel" data-kind="${kind}">
+      <div class="loading-top">
+        <div class="loader">${paws(true)}${shibaSVG(tut ? "think" : "read", 66)}</div>
+        <div><h2 class="loading-title">${tut ? "AI 正在準備 5 分鐘教學" : "正在讀規則書"}</h2>
+        <p class="muted loading-sub">${tut ? "這段時間可以先到「裁判」頁問問題。" : "讀完就能到「裁判」頁問問題。"}</p></div>
+      </div>
+      <div class="loading-steps"></div>
+      <p class="muted loading-hint">${tut ? "教學會整理出五個步驟、對局常見問題和卡牌名稱。" : "讀完後，5 分鐘教學會自動產生。"}</p></div>`;
+    panel = $(".loading-panel", body);
+  }
+  $(".loading-steps", panel).innerHTML = stepperHtml(progressSteps());
+  startClock();
+}
+
+const explainBody = (ex) => (ex.text ? esc(ex.text).replace(/\n/g, "<br>") : `<span class="muted">想一個更簡單的說法${dots()}</span>`);
+
 function renderTeach() {
   const body = $("#teach-body");
   const g = state.game;
   const t = state.tutorial;
-  if (g.status !== "ready") {
-    body.innerHTML = `<div class="panel"><p class="big">規則書讀取完成後，會自動產生 5 分鐘教學。</p><p class="muted">${esc(g.status === "error" ? g.error : g.status_detail || "")}</p></div>`;
+  if (g.status === "error") {
+    body.innerHTML = statePanel("confused", "讀取規則書失敗", g.error, "再試一次", "也可以到「規則書」頁換一份檔案。");
+    $("#t-act").onclick = retryIndex;
     return;
   }
-  if (!t || t.status === "none") {
-    body.innerHTML = `<div class="panel"><p class="big">還沒有教學。</p><button class="btn primary block" id="t-gen">產生 5 分鐘教學</button></div>`;
-    $("#t-gen").onclick = regenerateTutorial;
+  if (g.status === "empty") {
+    body.innerHTML = statePanel("idle", "還沒有規則書", "", "", "到「規則書」頁加入 PDF 或照片，柴犬裁判就會開始讀。");
     return;
   }
-  if (t.status === "generating") {
-    body.innerHTML = `<div class="panel"><p class="big"><span class="trail"><span class="spin"></span></span>AI 正在讀整本規則書，準備五步教學…</p><p class="muted">大約 30 秒到 2 分鐘。這段時間可以先到「裁判」頁問問題。</p></div>`;
+  if (g.status === "indexing" || t?.status === "generating") return renderLoading(body);
+  if (!t) {
+    body.innerHTML = ""; // 教學狀態還沒載入，tick() 拿到後會再畫
+    return;
+  }
+  if (t.status === "none") {
+    body.innerHTML = statePanel("idle", "還沒有教學", "", "產生 5 分鐘教學");
+    $("#t-act").onclick = regenerateTutorial;
     return;
   }
   if (t.status === "error" || !t.data?.steps?.length) {
-    body.innerHTML = `<div class="panel"><p class="big">教學產生失敗</p><p class="error">${esc(t.error || "沒有內容")}</p><button class="btn primary block" id="t-gen">再試一次</button></div>`;
-    $("#t-gen").onclick = regenerateTutorial;
+    body.innerHTML = statePanel("confused", "教學產生失敗", t.error || "沒有內容", "再試一次");
+    $("#t-act").onclick = regenerateTutorial;
     return;
   }
 
@@ -1050,7 +1342,7 @@ function renderTeach() {
   const meta = [t.data.players, t.data.play_time].filter(Boolean).join(" · ");
   body.innerHTML = `
     <div class="panel teach-summary">
-      <p class="big">${esc(t.data.summary)}</p>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
+      ${shibaSVG("happy", 88)}<p class="big">${esc(t.data.summary)}</p>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
     </div>
     <div class="step-card">
       <div class="step-progress">${steps.map((_, j) => `<span class="${j <= i ? "done" : ""}"></span>`).join("")}</div>
@@ -1063,7 +1355,7 @@ function renderTeach() {
       ${
         ex
           ? `<div class="explain-box"><div class="sec-label">換個說法${ex.times > 1 ? `（第 ${ex.times} 次）` : ""}</div>
-             <div class="sec-body">${ex.text ? esc(ex.text).replace(/\n/g, "<br>") : `<span class="trail"><span class="spin"></span>想一個更簡單的說法…</span>`}</div></div>`
+             <div class="sec-body">${explainBody(ex)}</div></div>`
           : ""
       }
     </div>
@@ -1146,7 +1438,9 @@ async function explainStep(i) {
     await sse(`/api/games/${state.game.id}/tutorial/explain`, { step: i, times }, (ev) => {
       if (ev.type === "text") ex.text += ev.text;
       if (ev.type === "error") ex.text = ev.text;
-      if (state.tab === "teach" && state.step === i) renderTeach();
+      // 串流中只更新「換個說法」這一格；整頁重畫會讓柴犬的動畫一直重來
+      const box = state.tab === "teach" && state.step === i && $("#teach-body .explain-box .sec-body");
+      if (box) box.innerHTML = explainBody(ex);
     });
   } catch (err) {
     ex.text = `連線失敗：${err.message}`;
@@ -1375,7 +1669,7 @@ $("#add-files").onsubmit = async (e) => {
   const btn = $("button[type=submit]", form);
   const label = btn.textContent;
   btn.disabled = true;
-  btn.textContent = "上傳中…";
+  btn.innerHTML = `${paws()}上傳中…`;
   formError(form);
   try {
     state.game = await api(`/api/games/${state.game.id}/files`, { method: "POST", body: uploadData(form) });
