@@ -4,6 +4,7 @@
 - 出處記號【S1】被切在兩段串流中間也能正確轉成 cite 事件；模型亂編的編號會被拿掉
 - 裁判：第一則訊息帶有家規 [H#] 與對局狀態；呼叫 search_rules → 回傳編號過的段落
 - 模型回覆（含思考簽章 thoughtSignature）原封不動送回下一次請求
+- 模型在同一次回覆呼叫好幾次 search_rules：同一輪全部查完、依序回傳結果
 - 失敗（500、429）時整個回合撤回，對話紀錄不變
 - MALFORMED_FUNCTION_CALL 會 rollback 後重試
 - 教學用 JSON schema 結構化輸出；RECITATION、SAFETY 會變成看得懂的錯誤
@@ -241,6 +242,42 @@ def test_failures(game, session):
     check(len(session.messages) == n + 2, "成功的回合加入 2 則紀錄")
 
 
+def test_parallel_search(game):
+    """提示詞要模型把要查的事放在同一次回覆一起查：同一輪查完、依序回傳，整題只送兩次請求。"""
+    queue[:] = [
+        sse(chunk([
+            {"functionCall": {"id": "call_a", "name": "search_rules", "args": {"query": "建造 太空港"}}, "thoughtSignature": "c2lnUA=="},
+            {"functionCall": {"id": "call_b", "name": "search_rules", "args": {"query": "事件卡 打出"}}},
+        ], "STOP")),
+        sse(chunk([{"text": "判定：可以打事件卡，但不能再蓋太空港【S1】【S2】\n信心：高"}], "STOP")),
+    ]
+    requests.clear()
+    session = Session(game_id=game["id"])
+    events = list(llm.judge_turn(session, game, "蓋完太空港還能打事件卡嗎", None))
+    print("  events:", [e["type"] for e in events])
+
+    first = requests[0]["body"]
+    check("一起呼叫" in json.dumps(first["systemInstruction"], ensure_ascii=False)
+          and "一起呼叫" in first["tools"][0]["functionDeclarations"][0]["description"],
+          "系統提示與工具說明都要求同一次回覆一起查")
+    check(len(requests) == 2, f"兩件事在同一輪查完，整題只送兩次請求（實際 {len(requests)} 次）")
+    check([e["query"] for e in events if e["type"] == "search"] == ["建造 太空港", "事件卡 打出"], "依呼叫順序產生兩個 search 事件")
+    check(sum(e == {"type": "status", "text": "查規則書中…"} for e in events) == 1, "同一輪只顯示一次「查規則書中…」")
+    check(events[-1]["type"] == "done", "最後是 done")
+
+    model, results = requests[1]["body"]["contents"][1:3]
+    calls = [p["functionCall"] for p in model["parts"]]
+    check([c["args"]["query"] for c in calls] == ["建造 太空港", "事件卡 打出"]
+          and model["parts"][0].get("thoughtSignature") == "c2lnUA==" and "thoughtSignature" not in model["parts"][1],
+          "兩個呼叫原樣送回，思考簽章留在第一個")
+    frs = [p["functionResponse"] for p in results["parts"]]
+    check([f.get("id") for f in frs] == ["call_a", "call_b"] and [f["name"] for f in frs] == ["search_rules"] * 2,
+          f"兩個工具結果依序回傳，id 對得上（{[f.get('id') for f in frs]}）")
+    check("[S1] 規則書 p.3｜行動階段" in frs[0]["response"]["result"] and "[S2] 規則書 p.4｜事件卡" in frs[1]["response"]["result"],
+          "各自帶回自己的段落與編號")
+    check(len(session.messages) == 4, "對話紀錄有 4 則")
+
+
 def test_tutorial_ocr_explain(game):
     gm.tutorial_texts = lambda g: ["<規則書全文>\n內容\n</規則書全文>", "請依照指示產生 5 分鐘教學。"]
     tutorial = {"steps": [], "terms": []}
@@ -284,6 +321,7 @@ def main():
     game, rule = make_game()
     session = test_judge(game, rule)
     test_failures(game, session)
+    test_parallel_search(game)
     test_tutorial_ocr_explain(game)
     print()
     if failures:

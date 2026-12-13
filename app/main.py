@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 from collections import OrderedDict
@@ -28,10 +29,21 @@ log = logging.getLogger("tablejudger")
 MAX_UPLOAD_BYTES = 80 * 1024 * 1024
 
 
+def _preload_embedder() -> None:
+    t0 = time.perf_counter()
+    model = Embedder.get()
+    if model is not None:
+        log.info("Embedding model ready on %s (%.1fs)", model.device, time.perf_counter() - t0)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     config.GAMES_DIR.mkdir(parents=True, exist_ok=True)
     jobs.start()
+    if config.USE_EMBEDDINGS:
+        # 向量模型連同 PyTorch 只用 CPU 時要載入半分鐘左右；一啟動就在背景先載，第一個問題才不用等。
+        # 載入中有人查詢，會在 Embedder 的鎖上等它載完，不會重複載入。
+        threading.Thread(target=_preload_embedder, name="embed-preload", daemon=True).start()
     yield
 
 
