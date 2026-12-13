@@ -10,6 +10,13 @@
 
 原則是**人決定，AI 給依據**：每個回答都附出處，規則書沒寫就直接說沒寫，不拿網路說法來補。
 
+<p align="center">
+  <img src="docs/screenshots/03-teach.jpg" width="250" alt="5 分鐘教學">
+  <img src="docs/screenshots/07-verdict.jpg" width="250" alt="裁判的判定卡">
+  <img src="docs/screenshots/09-transcript.jpg" width="250" alt="從出處播放教學錄音">
+</p>
+<p align="center"><sub>5 分鐘教學 · 裁判判定 · 從出處聽老師原音（完整操作見<a href="#操作說明">操作說明</a>）</sub></p>
+
 > 期末專題：智慧人機互動 第 73 組。
 
 ---
@@ -57,6 +64,8 @@ uv run python -m app.cli models
 | 被安全機制拒答時 | 顯示錯誤 | 自動改用備援模型 |
 | 免費額度 | 有（有每分鐘、每天的上限） | 無 |
 
+> **免費額度很快用完**：2026 年 12 月實測，`gemini-3.8-flash` 的免費方案每天只能呼叫 20 次，裁判每題要 2～3 次，大約問 7～10 題就用完，太平洋時間午夜（台灣下午 4 點）才重置。展示前請先確認額度，或改用付費方案。
+
 > **隱私**：Gemini 的免費方案，Google 可能會用送出的內容改進產品。產生教學時會送出規則書全文和**完整的**教學錄音逐字稿；裁判只送出查到的段落。錄音含私人對話的話，請改用付費方案，或先確認逐字稿內容。
 
 ### 3. 啟動
@@ -71,6 +80,82 @@ uv run main.py --ssl              # HTTPS（手機要用麥克風必須是 HTTPS
 
 **手機語音提問需要 HTTPS**：瀏覽器只在安全連線下開放麥克風。可以用 [mkcert](https://github.com/FiloSottile/mkcert) 產生憑證放到 `certs/cert.pem`、`certs/key.pem` 再加 `--ssl`，或用 ngrok、Cloudflare Tunnel 這類通道服務。電腦上用 `localhost` 開不需要 HTTPS。語音辨識與朗讀使用瀏覽器內建的 Web Speech API，建議用 Chrome。
 
+## 操作說明
+
+以下是實際執行的畫面（手機、淺色主題）：遊戲是 Demo 用的爆炸貓，教學和回答都是 Gemini（`gemini-3.8-flash`）實際產生的結果。
+
+### 1. 新增遊戲
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/01-new-game.jpg" width="240" alt="首頁的新增遊戲表單，已填好名稱並選好規則書"><br><sub>填名稱、選規則書</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/02-loading.jpg" width="240" alt="讀取規則書的進度：讀取規則書已完成，正在建立搜尋索引"><br><sub>讀取進度</sub></td>
+  </tr>
+</table>
+
+1. 首頁「新增遊戲」：填遊戲名稱，選規則書（PDF 或照片、截圖，可多選），教學錄音可以不選。
+2. 按「上傳並讀取規則書」，畫面會列出目前做到哪一步：讀取規則書 → 教學錄音轉文字（有錄音才有）→ 建立搜尋索引 → 產生 5 分鐘教學。
+3. 建好索引就能到「裁判」頁提問，教學會在背景接著產生。
+
+截圖裡新增的是範例規則書《星港商隊》（`scripts/make_sample_rulebook.py` 產生的虛構桌遊）。
+
+### 2. 5 分鐘教學
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/03-teach.jpg" width="240" alt="5 分鐘教學第 2 步：遊戲準備"><br><sub>五個步驟：大字重點＋口語講稿</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/04-explain.jpg" width="240" alt="按「聽不懂」後出現的「換個說法」"><br><sub>按「聽不懂」換個說法</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/05-corrections.jpg" width="240" alt="錄音裡要注意的地方：錄音的說法和規則書不一致"><br><sub>錄音和規則書不一致時提醒</sub></td>
+  </tr>
+</table>
+
+- 「上一步／下一步」走完五個步驟，「重聽」把講稿念出來；右上角的喇叭打開後，換步驟和回答完成時都會自動朗讀。
+- 「聽不懂」：AI 換個更簡單的說法、打個比方再講一次，可以連按好幾次。
+- 每一步下方是出處：綠色的「規則書 p.1」打開那一頁的文字，紫色有播放符號的「講解與規則 8:25」打開錄音逐字稿（見第 4 段）。
+- 往下捲還有「對局常見問題」：從錄音裡大家真的問過、吵過的地方整理出來，點「問 AI 裁判」直接問。最後是「錄音裡要注意的地方」：錄音的講法和規則書不一樣時會列出來，以規則書為準。截圖中錄音說攻擊卡是「乘上去」，規則書寫的是「相加」。
+
+### 3. 對局中問裁判
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/06-thinking.jpg" width="240" alt="裁判思考中：已查規則書、找到 6 段，正在整理判定"><br><sub>思考中：查了什麼、找到哪些段落</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/07-verdict.jpg" width="240" alt="判定卡：不行，信心高，附規則重點、解釋、建議"><br><sub>判定卡</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/08-sources.jpg" width="240" alt="判定卡下方的依據原文，以及 OK、判錯了按鈕"><br><sub>依據原文與回饋按鈕</sub></td>
+  </tr>
+</table>
+
+1. 在「裁判」頁按住「按住提問」說話，放開就送出（用鍵盤操作時按住空白鍵）；也可以打字，或點上方的常見問題。
+2. 裁判先查規則書。畫面只列出實際做過的步驟：查了哪些關鍵字、找到哪幾頁或錄音的哪個時間點。
+3. 判定卡依序是判定、信心（高／中／低，卡片頂端的色帶跟著變色）、規則重點、解釋、建議。開始回答後，思考過程會收合成一行，點開可以再看。
+4. 點句尾的出處（例如 p.2），會跳到卡片下方「依據原文」裡的那一句；引用錄音的原文下方有「聽老師原音」按鈕。
+5. 沒問題就按「OK，照這樣玩」，記為正確判定；有疑問就按「判錯了」（見第 5 段）。
+
+### 4. 查證出處：老師原音與檢索測試
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/09-transcript.jpg" width="240" alt="教學錄音逐字稿，錄音定位在 8:25 那一句"><br><sub>從出處打開逐字稿與錄音</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/10-search.jpg" width="240" alt="規則書頁的檢索測試結果，列出段落與分數"><br><sub>檢索測試</sub></td>
+  </tr>
+</table>
+
+- 點錄音出處會打開逐字稿，錄音定位在引用的那一句，按播放就能聽；點任何一句就從那裡播放。逐字稿是本機語音辨識的結果，可能有錯字。
+- 「規則書」頁列出上傳的檔案和錄音（按「逐字稿」可以從頭看），也可以加入新檔案、重建索引。
+- 「檢索測試」不經過 AI，直接看系統會從規則書和逐字稿找到哪些段落、分數多少。判定怪怪的時候，可以用來分辨是沒查到，還是查到了但模型判錯。最下方的「系統狀態」顯示段落數、檢索方式和目前使用的模型。
+
+### 5. 判錯了、家規與對局紀錄
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/11-house.jpg" width="240" alt="家規頁：一條啟用中的本桌約定"><br><sub>本桌家規</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/12-match.jpg" width="240" alt="對局紀錄：玩家順序與每一步的紀錄"><br><sub>對局紀錄</sub></td>
+  </tr>
+</table>
+
+- 「判錯了」有兩種處理方式：寫下哪裡不對、請 AI 重新查證；或直接輸入正確的規則，存成家規。規則書沒寫到的情況，回答下方會出現「規則書沒寫？存成本桌約定」。
+- 「家規」頁列出所有家規和來源（手動新增、糾正 AI、規則書沒寫），可以停用、刪除、匯出，也可以直接在這裡新增。啟用中的家規每次提問都會一起送給裁判，而且優先於規則書。截圖中的家規是錄音裡大家討論過的玩法：拆除卡也可以被休想卡取消。
+- 對局紀錄：點遊戲名稱下方的「設定玩家與對局紀錄」，依座位順序填玩家，記下每個人做了什麼，按「下一位」換人，遊戲名稱下方會顯示現在輪到誰。之後問「我的上一步有做錯嗎？」，裁判會拿最近的紀錄對照規則檢查。
+
 ## Demo：爆炸貓
 
 `rule_book/`（市售規則書）和 `references/`（含私人對話的教學錄音）不在版本庫裡，請向組員拿。手邊沒有的話，可以先產生一份虛構桌遊《星港商隊》的規則書來試，檔案會存在 `data/sample/星港商隊規則書.pdf`：
@@ -82,7 +167,7 @@ uv run python scripts/make_sample_rulebook.py
 1. 首頁「新增遊戲」：名稱填「爆炸貓」，規則書選 `rule_book/炸彈貓規則書_重製版.pdf`，教學錄音選 `references/` 裡的兩個 m4a。
 2. 等待讀取。這份規則書是沒有文字層的圖片頁，會交給雲端模型辨識文字；兩段錄音（共約 70 分鐘）在本機轉成逐字稿，有 NVIDIA 顯卡約數分鐘，只用 CPU 會要一個小時以上。
 3. 「教學」頁跑完五個步驟，試試「聽不懂」，展開下方的「對局常見問題」。
-4. 「裁判」頁按住按鈕問：「休想卡可以擋拆除卡嗎？」，再點回答裡紫色的「錄音」出處聽老師原音。
+4. 「裁判」頁按住按鈕問：「休想卡可以擋拆除卡嗎？」，點回答裡的出處看規則書原文。回答有引用錄音時，可以按「聽老師原音」；這一題在「教學」頁「對局常見問題」裡的錄音出處（講解與規則 23:48），就是錄音裡大家爭論這條規則的地方。
 5. 按「判錯了」→ 存成家規（例如錄音裡大家討論過的「休想可以擋拆除」），再問一次同樣的問題，判定會改成依家規。
 
 想先把錄音轉好，可以事先執行（結果會快取，網頁上傳同一個檔案時直接沿用）：
@@ -301,6 +386,7 @@ static/
 └─ logo.svg 等圖示
 tests/                  離線測試（不需要 API 金鑰）
 scripts/                make_sample_rulebook.py：產生虛構桌遊的測試規則書
+docs/screenshots/       README 的操作畫面截圖
 ```
 
 ## 設定
