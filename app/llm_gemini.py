@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import Callable, Iterator
@@ -35,6 +36,8 @@ from .llm_common import (
     chunk_title,
     explain_text,
     format_match,
+    house_check_prompt,
+    house_text,
     house_title,
     ocr_ask,
     tutorial_texts,
@@ -49,9 +52,15 @@ _client: genai.Client | None = None
 def client() -> genai.Client:
     global _client
     if _client is None:
-        # 金鑰從環境變數 GEMINI_API_KEY（或 GOOGLE_API_KEY）讀取，config.py 已載入 .env。
+        # 金鑰優先從 GEMINI_API_KEY / GOOGLE_API_KEY 讀取；也相容把 AIza / AQ. 寫在 ANTHROPIC_API_KEY。
         # 免費額度很容易碰到 429，讓 SDK 自動重試幾次。
-        _client = genai.Client(http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=3)))
+        key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
+        if not key:
+            alt = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+            if alt.startswith(("AIza", "AQ.")):
+                key = alt
+        opts = types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=3))
+        _client = genai.Client(api_key=key or None, http_options=opts)
     return _client
 
 
@@ -257,7 +266,7 @@ def _label_chunk(session: Session, chunk: dict) -> str:
 
 
 def _label_house(session: Session, rule: dict) -> str:
-    return _register(session, "H", f"house:{rule['id']}", house_title(rule), rule["text"], label=f"H{rule['id']}")
+    return _register(session, "H", f"house:{rule['id']}", house_title(rule), house_text(rule), label=f"H{rule['id']}")
 
 
 def _lookup(session: Session, label: str, context: str) -> dict | None:
@@ -321,20 +330,25 @@ def _stream_once(system: str, contents: list, cites: CiteStream) -> Iterator[dic
     return reply
 
 
-def _user_text(question: str, house_rules: list[dict], match: dict | None, session: Session) -> str:
+def _user_text(
+    question: str, house_rules: list[dict], match: dict | None, session: Session, context: str | None = None
+) -> str:
     if house_rules:
-        lines = "\n".join(f"[{_label_house(session, r)}] {r['text']}" for r in house_rules)
+        lines = "\n".join(f"[{_label_house(session, r)}] {house_text(r)}" for r in house_rules)
         house = f"<本桌家規>\n目前啟用 {len(house_rules)} 條家規：\n{lines}\n</本桌家規>"
     else:
         house = "<本桌家規>目前沒有啟用的家規。</本桌家規>"
-    return f"{format_match(match)}{house}\n\n玩家問題：{question.strip()}"
+    ctx_block = f"<目前觀看畫面>\n{context.strip()}\n</目前觀看畫面>\n\n" if context and context.strip() else ""
+    return f"{format_match(match)}{ctx_block}{house}\n\n玩家問題：{question.strip()}"
 
 
 def _search_result(session: Session, hits: list[dict]) -> str:
     return "\n\n".join(f"[{_label_chunk(session, h)}] {chunk_title(h)}\n{h['text']}" for h in hits) or NO_HITS
 
 
-def judge_turn(session: Session, game: dict, question: str, match: dict | None = None) -> Iterator[dict]:
+def judge_turn(
+    session: Session, game: dict, question: str, match: dict | None = None, context: str | None = None
+) -> Iterator[dict]:
     """回答一個規則問題。產生的前端事件和 Claude 版相同：
     checkpoint / rollback / status / search / text / cite / done / error
     """
@@ -348,7 +362,7 @@ def judge_turn(session: Session, game: dict, question: str, match: dict | None =
     system = judge_system(game)
     start_len = len(session.messages)
     session.messages.append(
-        types.Content(role="user", parts=[types.Part(text=_user_text(question, house_rules, match, session))])
+        types.Content(role="user", parts=[types.Part(text=_user_text(question, house_rules, match, session, context))])
     )
     finished = False
     try:
@@ -463,7 +477,7 @@ def ocr_page(image_jpeg: bytes, label: str, page_no: int) -> str:
 
 
 # ---------------------------------------------------------------- 聽不懂
-def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
+def explain_stream(game: dict, step: dict, times: int = 1, previous_text: str = "") -> Iterator[dict]:
     cfg = types.GenerateContentConfig(
         system_instruction=prompts.EXPLAIN_SYSTEM.format(game=game["name"]),
         thinking_config=_thinking(config.EFFORT_EXPLAIN),
@@ -471,9 +485,10 @@ def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
     )
     finish = blocked = ""
     usage = model = None
+    content = explain_text(game, step, times, previous_text) if previous_text else explain_text(game, step, times)
     try:
         for chunk in client().models.generate_content_stream(
-            model=config.MODEL, contents=explain_text(game, step, times), config=cfg
+            model=config.MODEL, contents=content, config=cfg
         ):
             if chunk.prompt_feedback and chunk.prompt_feedback.block_reason:
                 blocked = _name(chunk.prompt_feedback.block_reason)
@@ -495,3 +510,31 @@ def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
     except _API_ERRORS as e:
         log.exception("explain failed")
         yield {"type": "error", "text": _friendly_api_error(e)}
+
+
+# ---------------------------------------------------------------- 家規整理與衝突檢查
+def check_house_rule(game: dict, draft: str, existing_rules: list[dict]) -> dict:
+    draft = draft.strip()
+    index = get_index(game["id"], store.game_dir(game["id"]))
+    hits = index.search(draft, k=4) if index is not None else []
+    prompt = house_check_prompt(game, draft, existing_rules, hits)
+    try:
+        raw = _generate(
+            "house_check",
+            "家規檢查",
+            prompts.HOUSE_CHECK_SYSTEM.format(game=game["name"]),
+            [types.Part(text=prompt)],
+            "low",
+            response_mime_type="application/json",
+            response_json_schema=prompts.HOUSE_CHECK_SCHEMA,
+        )
+        return json.loads(raw)
+    except Exception as e:
+        log.warning("check_house_rule fallback due to error: %s", e)
+        fallback_override = f"{chunk_title(hits[0])}：{hits[0]['text'][:60]}…" if hits else "規則書未明確提及"
+        return {
+            "polished_text": draft,
+            "overrides_guess": fallback_override,
+            "conflicts": [],
+            "fallback_error": str(e) if isinstance(e, TurnError) else _friendly_api_error(e),
+        }

@@ -49,6 +49,10 @@ def house_title(rule: dict) -> str:
     return f"本桌家規 #{rule['id']}"
 
 
+def house_text(rule: dict) -> str:
+    return f"{rule['text']}（覆寫原規則：{rule['overrides']}）" if rule.get("overrides") else rule["text"]
+
+
 def format_match(match: dict | None) -> str:
     if not match:
         return ""
@@ -154,16 +158,41 @@ def _audio_for_refs(game: dict, refs: list[str], before: float = 20, after: floa
     return "\n\n".join(parts)
 
 
-def explain_text(game: dict, step: dict, times: int = 1) -> str:
+def explain_text(game: dict, step: dict, times: int = 1, previous_text: str = "") -> str:
     refs = step.get("refs", [])
     source = _pages_for_refs(game["id"], refs)
     audio = _audio_for_refs(game, refs)
+    house_rules = [r for r in store.list_house_rules(game["id"]) if r.get("enabled")]
+    house_block = (
+        "<本桌家規>\n" + "\n".join(f"- #{r['id']} {house_text(r)}" for r in house_rules) + "\n</本桌家規>\n\n"
+        if house_rules
+        else ""
+    )
+    prev_block = (
+        f"<上一次換個說法的內容>\n{previous_text.strip()}\n</上一次換個說法的內容>\n\n"
+        if previous_text and previous_text.strip()
+        else ""
+    )
     ask = "玩家說聽不懂，請換個更白話的方式重新講一次。"
     if times > 1:
-        ask = f"玩家已經第 {times} 次說聽不懂了，請講得更簡單、更短，換一個完全不同的比喻。"
+        ask = f"玩家已經第 {times} 次說聽不懂了，請講得更簡單、更短，換一個完全不同的比喻，不要重複上一次的講法。"
     tip = f"老師的講法：{step['teacher_tip']}\n" if step.get("teacher_tip") else ""
+    extra = f"細節摘要：{step['extra']}\n" if step.get("extra") else ""
     return (
         (f"<規則書原文>\n{source}\n</規則書原文>\n\n" if source else "")
         + (f"<教學錄音片段>\n{audio}\n</教學錄音片段>\n\n" if audio else "")
-        + f"<教學步驟>\n標題：{step.get('title', '')}\n講稿：{step.get('say', '')}\n{tip}</教學步驟>\n\n{ask}"
+        + house_block
+        + prev_block
+        + f"<教學步驟>\n標題：{step.get('title', '')}\n講稿：{step.get('say', '')}\n{extra}{tip}</教學步驟>\n\n{ask}"
+    )
+
+
+def house_check_prompt(game: dict, draft: str, existing_rules: list[dict], hits: list[dict]) -> str:
+    hits_text = "\n\n".join(f"[{chunk_title(h)}]\n{h['text']}" for h in hits) or "（找不到相關規則書段落）"
+    active_rules = [r for r in existing_rules if r.get("enabled")]
+    rules_text = "\n".join(f"- #{r['id']}：{r['text']}" for r in active_rules) or "（目前沒有其他啟用的家規）"
+    return (
+        f"<家規草稿>\n{draft.strip()}\n</家規草稿>\n\n"
+        f"<現有啟用家規>\n{rules_text}\n</現有啟用家規>\n\n"
+        f"<相關規則書段落>\n{hits_text}\n</相關規則書段落>"
     )

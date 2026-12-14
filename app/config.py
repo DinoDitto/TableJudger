@@ -13,9 +13,11 @@ GAMES_DIR = DATA_DIR / "games"
 STATIC_DIR = ROOT / "static"
 
 # --- LLM ---
-# 用哪家的模型：gemini 或 claude。沒設定時，有 Gemini 金鑰（且沒有 Claude 金鑰）就用 gemini。
-_HAS_GEMINI_KEY = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
-_HAS_CLAUDE_KEY = bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"))
+# 用哪家的模型：gemini 或 claude。沒設定時，有 Gemini 金鑰（含寫在 ANTHROPIC_API_KEY 的 AIza/AQ. 金鑰）且沒有 Claude 金鑰就用 gemini。
+_ANTHROPIC_KEY = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+_ANTHROPIC_IS_GEMINI = _ANTHROPIC_KEY.startswith(("AIza", "AQ."))
+_HAS_GEMINI_KEY = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or _ANTHROPIC_IS_GEMINI)
+_HAS_CLAUDE_KEY = bool((_ANTHROPIC_KEY and not _ANTHROPIC_IS_GEMINI) or os.getenv("ANTHROPIC_AUTH_TOKEN"))
 PROVIDER = (os.getenv("TJ_PROVIDER") or ("gemini" if _HAS_GEMINI_KEY and not _HAS_CLAUDE_KEY else "claude")).lower()
 if PROVIDER not in ("gemini", "claude"):
     raise SystemExit(f"TJ_PROVIDER 只能是 gemini 或 claude，目前是 {PROVIDER!r}")

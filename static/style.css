@@ -624,6 +624,65 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
 .teach-summary { margin: .75rem; display: flow-root; }
 .teach-summary .meta { color: var(--muted); font-size: .9rem; }
 .teach-summary .shiba { float: right; margin: -.5rem -.4rem .1rem .5rem; } /* 教學做好了：柴犬開心地笑 */
+
+.house-notice {
+  margin: .75rem; padding: .75rem .9rem; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--house) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--house) 42%, transparent);
+}
+.house-notice-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; }
+.house-notice-head strong { color: var(--house); font-size: .92rem; }
+.house-notice ul { margin: 0; padding-left: 1.15rem; font-size: .92rem; display: grid; gap: .2rem; }
+
+.card-groups { margin-top: .85rem; display: grid; gap: .6rem; }
+.card-group {
+  border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2);
+  padding: .45rem .7rem;
+}
+.card-group summary {
+  font-weight: 800; font-size: .95rem; cursor: pointer; padding: .25rem 0;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.card-group summary .cg-count { color: var(--muted); font-size: .8rem; font-weight: 600; }
+.card-list { display: grid; gap: .55rem; margin-top: .5rem; }
+.card-item {
+  border-left: 4px solid var(--tc, var(--line)); border-radius: 8px;
+  background: var(--panel); padding: .55rem .7rem;
+  display: grid; gap: .25rem;
+}
+.card-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.card-timing {
+  font-size: .76rem; font-weight: 700; color: var(--muted);
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: .08rem .4rem;
+}
+.card-brief { font-size: .95rem; color: var(--soft-text); margin: 0; line-height: 1.45; }
+.card-item-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; margin-top: .2rem; }
+.card-item-foot .refs { margin-top: 0; }
+.btn-xs { min-height: 32px; padding: .15rem .55rem; font-size: .8rem; border-radius: 8px; }
+
+.setup-box { margin-top: .85rem; display: grid; gap: .6rem; }
+.checklist { display: grid; gap: .4rem; }
+.check-item {
+  display: flex; align-items: flex-start; gap: .55rem; padding: .5rem .65rem;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+  cursor: pointer; font-size: .95rem; line-height: 1.4;
+}
+.check-item input { width: 18px; height: 18px; margin-top: .15rem; accent-color: var(--rule); flex: none; }
+.check-item.checked span { text-decoration: line-through; color: var(--muted); }
+.player-notes { display: grid; gap: .35rem; }
+.pnote {
+  font-size: .9rem; padding: .45rem .65rem; border-radius: 10px;
+  background: var(--panel-2); border: 1px solid var(--line);
+}
+.pnote strong { color: var(--rule); margin-right: .4rem; }
+.pnote.active { border-color: var(--rule); background: color-mix(in srgb, var(--rule) 12%, transparent); }
+
+.glossary-search { width: 100%; min-height: 44px; margin: .5rem 0 .7rem; }
+.term-btn {
+  cursor: pointer;
+  text-decoration: underline dotted color-mix(in srgb, var(--tc, currentColor) 55%, transparent);
+  text-underline-offset: 2px;
+}
 .step-card { margin: .75rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem; box-shadow: var(--card-shadow); }
 /* 空白與錯誤畫面：柴犬＋標題＋說明＋按鈕 */
 .state-panel { display: grid; grid-template-columns: auto 1fr; gap: .9rem; align-items: center; }
@@ -705,17 +764,58 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
 .term.c-gray { --tc: var(--c-gray); }
 
 /* ---------- 家規 ---------- */
-.house-list { display: grid; gap: .6rem; margin-top: .75rem; }
+.house-list { display: grid; gap: .6rem; margin-top: .5rem; }
 .house-item {
   border: 1px solid var(--line); border-left: 4px solid var(--house); border-radius: 12px;
   padding: .7rem .8rem; background: var(--panel-2);
 }
 .house-item.off { opacity: .5; border-left-color: var(--line); }
 .house-item .text { font-size: 1.05rem; font-weight: 600; }
-.house-item .note { color: var(--muted); font-size: .85rem; }
+.house-item .note { color: var(--muted); font-size: .85rem; margin-top: .2rem; }
 .house-item .row-gap { margin-top: .5rem; }
 .house-item .btn { min-height: 40px; font-size: .88rem; padding: .3rem .8rem; }
 .src-badge { color: var(--house); }
+.grp-badge {
+  display: inline-block; font-size: .75rem; font-weight: 700;
+  color: var(--rule); background: color-mix(in srgb, var(--rule) 14%, transparent);
+  border-radius: 6px; padding: .05rem .4rem; margin-right: .35rem;
+}
+.house-compare {
+  margin-top: .35rem; padding: .4rem .55rem; border-radius: 8px;
+  background: var(--panel); border: 1px solid var(--line);
+  font-size: .86rem; color: var(--soft-text); display: grid; gap: .2rem;
+}
+.house-compare .orig-tag {
+  display: inline-block; font-size: .74rem; font-weight: 800; color: var(--muted);
+  background: var(--panel-2); border-radius: 5px; padding: .05rem .35rem; margin-right: .35rem;
+}
+.house-extra-fields { display: grid; gap: .45rem; margin-top: .45rem; }
+.house-check-box {
+  margin-top: .55rem; padding: .65rem .75rem; border-radius: 10px;
+  background: var(--panel-2); border: 1px solid var(--line); display: grid; gap: .4rem; font-size: .9rem;
+}
+.house-conflict {
+  padding: .45rem .6rem; border-radius: 8px;
+  background: var(--err-bg); border: 1px solid var(--err-line); color: var(--err-text);
+  display: grid; gap: .3rem; font-size: .88rem;
+}
+.house-verdict-banner {
+  margin-bottom: .5rem; padding: .45rem .65rem; border-radius: 10px;
+  background: color-mix(in srgb, var(--house) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--house) 45%, transparent);
+  color: var(--house); font-size: .88rem; display: grid; gap: .15rem;
+}
+.house-verdict-banner .orig-line { color: var(--soft-text); font-size: .82rem; font-weight: 400; }
+.card-timing.house-tag {
+  color: var(--house); border-color: color-mix(in srgb, var(--house) 45%, transparent);
+  background: color-mix(in srgb, var(--house) 12%, transparent);
+}
+.card-house-note {
+  margin: .15rem 0; padding: .35rem .5rem; border-radius: 8px; font-size: .86rem;
+  background: color-mix(in srgb, var(--house) 10%, transparent);
+  border-left: 3px solid var(--house); color: var(--text);
+}
+.chip.active { background: var(--rule); color: var(--on-accent); border-color: var(--rule); }
 
 /* ---------- 規則書 ---------- */
 .file-row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }

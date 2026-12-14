@@ -28,6 +28,8 @@ from .llm_common import (
     chunk_title,
     explain_text,
     format_match,
+    house_check_prompt,
+    house_text,
     house_title,
     ocr_ask,
     tutorial_texts,
@@ -98,19 +100,22 @@ def _house_block(rule: dict) -> dict:
         "type": "search_result",
         "source": f"house:{rule['id']}",
         "title": house_title(rule),
-        "content": [{"type": "text", "text": rule["text"]}],
+        "content": [{"type": "text", "text": house_text(rule)}],
         "citations": {"enabled": True},
     }
 
 
-def _user_content(question: str, house_rules: list[dict], match: dict | None) -> list[dict]:
+def _user_content(
+    question: str, house_rules: list[dict], match: dict | None, context: str | None = None
+) -> list[dict]:
     content: list[dict] = [_house_block(r) for r in house_rules]
     house_note = (
         f"目前啟用 {len(house_rules)} 條家規，內容見上方「本桌家規」段落。"
         if house_rules
         else "目前沒有啟用的家規。"
     )
-    text = f"{format_match(match)}<本桌家規>{house_note}</本桌家規>\n\n玩家問題：{question.strip()}"
+    ctx_block = f"<目前觀看畫面>\n{context.strip()}\n</目前觀看畫面>\n\n" if context and context.strip() else ""
+    text = f"{format_match(match)}{ctx_block}<本桌家規>{house_note}</本桌家規>\n\n玩家問題：{question.strip()}"
     content.append({"type": "text", "text": text})
     return content
 
@@ -183,7 +188,9 @@ def _stream_once(system: str, messages: list) -> Iterator[dict]:
         return stream.get_final_message()
 
 
-def judge_turn(session: Session, game: dict, question: str, match: dict | None = None) -> Iterator[dict]:
+def judge_turn(
+    session: Session, game: dict, question: str, match: dict | None = None, context: str | None = None
+) -> Iterator[dict]:
     """回答一個規則問題。產生前端事件：
     checkpoint / rollback / status / search / text / cite / done / error
     """
@@ -196,7 +203,7 @@ def judge_turn(session: Session, game: dict, question: str, match: dict | None =
     house_rules = [r for r in store.list_house_rules(game["id"]) if r.get("enabled")]
     system = judge_system(game)
     start_len = len(session.messages)
-    session.messages.append({"role": "user", "content": _user_content(question, house_rules, match)})
+    session.messages.append({"role": "user", "content": _user_content(question, house_rules, match, context)})
     finished = False
     try:
         final = None
@@ -353,8 +360,8 @@ def ocr_page(image_jpeg: bytes, label: str, page_no: int) -> str:
 
 
 # ---------------------------------------------------------------- 聽不懂
-def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
-    content = explain_text(game, step, times)
+def explain_stream(game: dict, step: dict, times: int = 1, previous_text: str = "") -> Iterator[dict]:
+    content = explain_text(game, step, times, previous_text) if previous_text else explain_text(game, step, times)
     try:
         with client().beta.messages.stream(
             model=config.MODEL,
@@ -377,3 +384,37 @@ def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
     except (anthropic.AnthropicError, TypeError) as e:
         log.exception("explain failed")
         yield {"type": "error", "text": _friendly_api_error(e)}
+
+
+# ---------------------------------------------------------------- 家規整理與衝突檢查
+def check_house_rule(game: dict, draft: str, existing_rules: list[dict]) -> dict:
+    draft = draft.strip()
+    index = get_index(game["id"], store.game_dir(game["id"]))
+    hits = index.search(draft, k=4) if index is not None else []
+    prompt = house_check_prompt(game, draft, existing_rules, hits)
+    try:
+        with client().beta.messages.stream(
+            model=config.MODEL,
+            max_tokens=2000,
+            betas=BETAS,
+            fallbacks="default",
+            system=prompts.HOUSE_CHECK_SYSTEM.format(game=game["name"]),
+            output_config={
+                "effort": "low",
+                "format": {"type": "json_schema", "schema": prompts.HOUSE_CHECK_SCHEMA},
+            },
+            messages=[{"role": "user", "content": prompt}],
+        ) as stream:
+            final = stream.get_final_message()
+        fb = _last_fallback(final.content)
+        raw = "".join(b.text for i, b in enumerate(final.content) if i > fb and b.type == "text")
+        return json.loads(raw)
+    except Exception as e:
+        log.warning("check_house_rule fallback due to error: %s", e)
+        fallback_override = f"{chunk_title(hits[0])}：{hits[0]['text'][:60]}…" if hits else "規則書未明確提及"
+        return {
+            "polished_text": draft,
+            "overrides_guess": fallback_override,
+            "conflicts": [],
+            "fallback_error": _friendly_api_error(e),
+        }

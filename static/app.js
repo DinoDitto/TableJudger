@@ -16,13 +16,16 @@ const state = {
   tab: "judge",
   tutorial: null,
   step: 0,
-  explain: {}, // step -> { text, times, done }
+  inPreIntro: true,
+  setupDone: {},
+  explain: {}, // step (-1 for preintro, 0..4 for steps) -> { text, times, done }
   sessionId: null,
   cards: [],
   busy: false,
   tts: localStorage.getItem("tj.tts") === "1",
   match: null,
   houseRules: [],
+  houseGroup: "全部",
   health: null,
   timer: null,
 };
@@ -380,27 +383,31 @@ renderTheme();
 /* ============================== 卡牌名稱上色 ============================== */
 // 卡名清單來自 5 分鐘教學（AI 依規則書整理，每張卡一個顏色），所以任何遊戲都適用
 const TERM_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "gray"];
-let termMatcher = null; // { re, color: Map<名稱, 顏色> }
+let termMatcher = null; // { re, color: Map<名稱, 顏色>, term: Map<名稱, termObj> }
 
 function buildTerms() {
   const color = new Map();
+  const term = new Map();
   for (const t of state.tutorial?.data?.terms || []) {
     const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
     for (const n of [t.name, ...(t.aliases || [])]) {
       const s = String(n || "").trim();
-      if (s.length >= 2 && !color.has(s)) color.set(s, c);
+      if (s.length >= 2 && !color.has(s)) {
+        color.set(s, c);
+        term.set(s, t);
+      }
     }
   }
   if (!color.size) return (termMatcher = null);
   // 長的先比對：「爆炸小小兵卡」優先於「爆炸小小兵」
   const names = [...color.keys()].sort((a, b) => b.length - a.length).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  termMatcher = { re: new RegExp(names.join("|"), "g"), color };
+  termMatcher = { re: new RegExp(names.join("|"), "g"), color, term };
 }
 
-/** 把 root 裡文字中的卡名包成有顏色的 <span>。只動文字，不碰按鈕、輸入框和已上色的字；重複呼叫沒有副作用。 */
+/** 把 root 裡文字中的卡名包成有顏色的 <span>。有功能說明時升級為可點擊標籤。 */
 function highlightTerms(root) {
   if (!termMatcher || !root) return;
-  const { re, color } = termMatcher;
+  const { re, color, term } = termMatcher;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (n.parentElement?.closest("button, input, textarea, .term, .card-head") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
@@ -415,8 +422,16 @@ function highlightTerms(root) {
     n.data.replace(re, (m, at) => {
       frag.append(n.data.slice(last, at));
       const span = document.createElement("span");
-      span.className = `term c-${color.get(m)}`;
+      const info = term.get(m);
+      const clickable = !!(info && (info.brief || info.timing || info.refs?.length));
+      span.className = `term c-${color.get(m)}${clickable ? " term-btn" : ""}`;
       span.textContent = m;
+      if (clickable) {
+        span.dataset.term = info.name;
+        span.setAttribute("role", "button");
+        span.tabIndex = 0;
+        span.title = "點一下查看功能說明";
+      }
       frag.append(span);
       last = at + m.length;
       return m;
@@ -425,6 +440,140 @@ function highlightTerms(root) {
     n.replaceWith(frag);
   }
 }
+
+function houseRulesForTerm(t) {
+  if (!t || !state.houseRules?.length) return [];
+  const names = [t.name, ...(t.aliases || [])].map((s) => String(s || "").trim()).filter((s) => s.length >= 2);
+  if (!names.length) return [];
+  return state.houseRules.filter(
+    (r) => r.enabled && names.some((n) => (r.text || "").includes(n) || (r.overrides || "").includes(n))
+  );
+}
+
+function openTermSheet(name) {
+  const t = (state.tutorial?.data?.terms || []).find((x) => x.name === name);
+  if (!t) return;
+  const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
+  const hr = houseRulesForTerm(t);
+  const sheet = openSheet(`
+    <h2><span class="term c-${c}">${esc(t.name)}</span>${t.category ? ` <span class="muted" style="font-size:.85rem">${esc(t.category)}</span>` : ""}</h2>
+    ${t.timing ? `<p><span class="card-timing">${esc(t.timing)}</span></p>` : ""}
+    ${
+      hr.length
+        ? `<div class="house-notice" style="margin:.6rem 0">
+            <div class="house-notice-head"><strong>⚖️ 本桌家規已調整此卡用法</strong></div>
+            <ul>${hr
+              .map((r) => `<li>#${r.id} ${esc(r.text)}${r.overrides ? `<br><span class="muted">原規則：${esc(r.overrides)}</span>` : ""}</li>`)
+              .join("")}</ul>
+          </div>`
+        : ""
+    }
+    <p class="say-text">${esc(t.brief || "規則書沒有額外的功能簡介。")}</p>
+    ${t.aliases?.length ? `<p class="muted" style="font-size:.85rem">常見簡稱：${esc(t.aliases.join("、"))}</p>` : ""}
+    <div class="refs">${refChips(t.refs)}</div>
+    <div class="row-gap" style="margin-top:1rem">
+      <button class="btn primary" id="term-ask">問 AI 裁判這張卡</button>
+      <button class="btn ghost" data-close>關閉</button>
+    </div>`);
+  $$(".ref-chip", sheet).forEach((b) => (b.onclick = () => showRef(b.dataset.ref)));
+  $("#term-ask", sheet).onclick = () => {
+    closeSheet();
+    ask(`「${t.name}」怎麼用？有什麼限制或容易搞錯的地方？`);
+  };
+}
+
+document.addEventListener("click", (e) => {
+  const el = e.target.closest(".term-btn");
+  if (el?.dataset.term) openTermSheet(el.dataset.term);
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("term-btn")) {
+    e.preventDefault();
+    openTermSheet(e.target.dataset.term);
+  }
+});
+
+function groupTerms(terms) {
+  const map = new Map();
+  for (const t of terms) {
+    const cat = (t.category || "").trim() || "核心項目";
+    if (!map.has(cat)) map.set(cat, []);
+    map.get(cat).push(t);
+  }
+  return [...map.entries()];
+}
+
+function renderCardItems(terms, openAll = false) {
+  const groups = groupTerms(terms);
+  const expandAll = openAll || terms.length <= 8;
+  return `<div class="card-groups">${groups
+    .map(
+      ([cat, items], idx) => `<details class="card-group" ${expandAll || idx === 0 ? "open" : ""}>
+      <summary><span>${esc(cat)}</span><span class="cg-count">${items.length} 項</span></summary>
+      <div class="card-list">${items
+        .map((t) => {
+          const c = TERM_COLORS.includes(t.color) ? t.color : "gray";
+          const hr = houseRulesForTerm(t);
+          return `<div class="card-item c-${c}" style="--tc:var(--c-${c})">
+            <div class="card-item-head">
+              <span class="term c-${c}">${esc(t.name)}</span>
+              ${t.timing ? `<span class="card-timing">${esc(t.timing)}</span>` : ""}
+              ${hr.length ? `<span class="card-timing house-tag">家規調整</span>` : ""}
+            </div>
+            ${
+              hr.length
+                ? hr.map((r) => `<div class="card-house-note"><strong>家規 #${r.id}：</strong>${esc(r.text)}</div>`).join("")
+                : ""
+            }
+            ${t.brief ? `<p class="card-brief">${esc(t.brief)}</p>` : `<p class="card-brief muted">（舊版資料，重新產生教學後會補上功能說明）</p>`}
+            <div class="card-item-foot">
+              <div class="refs">${refChips(t.refs)}</div>
+              <button type="button" class="btn ghost btn-xs" data-card-ask="${esc(t.name)}">問裁判</button>
+            </div>
+          </div>`;
+        })
+        .join("")}</div></details>`
+    )
+    .join("")}</div>`;
+}
+
+function openGlossarySheet() {
+  const terms = state.tutorial?.data?.terms || [];
+  if (!terms.length) return toast("教學準備完成後，這裡會顯示卡牌與核心配件小抄");
+  const label = state.tutorial?.data?.card_intro?.label || "卡牌與配件";
+  const hasBrief = terms.some((t) => t.brief);
+  const sheet = openSheet(`
+    <h2>${esc(label)}小抄</h2>
+    <p class="muted">對局中隨時查功能，點頁碼看原文，不確定就按「問裁判」。</p>
+    ${hasBrief ? "" : `<div class="row-gap" style="margin:.4rem 0"><span class="muted">目前為舊版教學資料，尚無功能簡介。</span><button class="btn ghost btn-xs" id="g-regen">重新產生</button></div>`}
+    <input id="g-search" class="glossary-search" placeholder="搜尋卡名、分類或功能…" autocomplete="off" />
+    <div id="g-body"></div>
+    <div class="close-row"><button class="btn block" data-close>關閉</button></div>`);
+
+  const draw = (q = "") => {
+    const kw = q.trim().toLowerCase();
+    const filtered = kw
+      ? terms.filter((t) => [t.name, ...(t.aliases || []), t.category, t.brief, t.timing].join(" ").toLowerCase().includes(kw))
+      : terms;
+    const body = $("#g-body", sheet);
+    body.innerHTML = filtered.length ? renderCardItems(filtered, !!kw) : `<p class="muted">找不到符合「${esc(q)}」的項目。</p>`;
+    $$(".ref-chip", body).forEach((b) => (b.onclick = () => showRef(b.dataset.ref)));
+    $$("[data-card-ask]", body).forEach(
+      (b) =>
+        (b.onclick = () => {
+          closeSheet();
+          ask(`「${b.dataset.cardAsk}」怎麼用？有什麼限制或容易搞錯的地方？`);
+        })
+    );
+  };
+  $("#g-search", sheet).oninput = (e) => draw(e.target.value);
+  $("#g-regen", sheet)?.addEventListener("click", () => {
+    closeSheet();
+    regenerateTutorial();
+  });
+  draw();
+}
+$("#btn-glossary").onclick = openGlossarySheet;
 
 /* ============================== 路由 ============================== */
 function route() {
@@ -507,6 +656,10 @@ async function openGame(id, tab) {
       location.hash = "#/";
       return;
     }
+    let setupDone = {};
+    try {
+      setupDone = JSON.parse(sessionStorage.getItem(`tj.chk.${id}`) || "{}");
+    } catch {}
     Object.assign(state, {
       game,
       loadedId: id,
@@ -514,9 +667,12 @@ async function openGame(id, tab) {
       tutorial: null,
       explain: {},
       step: +sessionStorage.getItem(`tj.step.${id}`) || 0,
+      inPreIntro: sessionStorage.getItem(`tj.inpre.${id}`) !== "0",
+      setupDone,
       sessionId: sessionStorage.getItem(`tj.sid.${id}`),
       match: loadMatch(id),
       houseRules: [],
+      houseGroup: "全部",
     });
     buildTerms();
     $("#thread").innerHTML = EMPTY_THREAD;
@@ -729,6 +885,7 @@ function loadMatch(id) {
 function saveMatch() {
   localStorage.setItem(`tj.match.${state.game.id}`, JSON.stringify(state.match));
   renderTurn();
+  if (state.tab === "teach") renderTeach();
 }
 function curPlayer() {
   const p = state.match.players;
@@ -849,11 +1006,25 @@ $("#ask-form").onsubmit = (e) => {
   ask(v);
 };
 
+function teachContext() {
+  if (state.tab !== "teach" || state.tutorial?.status !== "ready") return null;
+  const d = state.tutorial.data;
+  if (!d) return null;
+  if (state.inPreIntro) {
+    const label = d.card_intro?.label || "卡牌與配件";
+    return `玩家目前正在看「開局前先修：認識${label}功能」。總覽：${d.card_intro?.say || ""}`;
+  }
+  const s = d.steps?.[state.step];
+  if (!s) return null;
+  return `玩家目前正在看教學第 ${state.step + 1} 步「${s.title}」：${s.say}`;
+}
+
 async function ask(question) {
   question = (question || "").trim();
   if (!question) return;
   if (state.busy) return toast("上一題還在回答中");
   if (state.game.status !== "ready") return toast("規則書還在讀取中，請稍候");
+  const context = teachContext();
   if (state.tab !== "judge") setTab("judge");
   $(".empty-thread", $("#thread"))?.remove();
 
@@ -864,7 +1035,7 @@ async function ask(question) {
   try {
     await sse(
       "/api/chat",
-      { game_id: state.game.id, question, session_id: state.sessionId, match: matchPayload() },
+      { game_id: state.game.id, question, session_id: state.sessionId, match: matchPayload(), context },
       (ev) => onChatEvent(card, ev)
     );
   } catch (err) {
@@ -1092,6 +1263,25 @@ function renderCard(card) {
   card.el.classList.toggle("has-error", !!card.error);
 
   let html = "";
+  // 依本桌家規判定時，在頂部呈現醒目的原規則 vs 家規對照徽章
+  const citedHouseIds = [...new Set(card.cites.filter(isHouse).map((c) => +c.source.split(":")[1]))];
+  if (!citedHouseIds.length && card.done && p.structured) {
+    for (const m of `${p.verdict || ""} ${p.rule || ""}`.matchAll(/(?:家規|本桌約定)\s*#(\d+)/g)) {
+      citedHouseIds.push(+m[1]);
+    }
+  }
+  const usedRules = [...new Set(citedHouseIds)]
+    .map((id) => (state.houseRules || []).find((r) => r.id === id) || { id, text: "", overrides: "" })
+    .filter(Boolean);
+  if (usedRules.length) {
+    html += `<div class="house-verdict-banner">
+      <strong>⚖️ 依本桌家規 ${usedRules.map((r) => `#${r.id}`).join("、")} 判定（高於原規則書）</strong>
+      ${usedRules
+        .filter((r) => r.overrides)
+        .map((r) => `<span class="orig-line">對照原規則：${esc(r.overrides)}</span>`)
+        .join("")}
+    </div>`;
+  }
   if (p.structured) {
     if (p.preface) html += `<div class="sec-body muted">${fmt(p.preface, card)}</div>`;
     if (p.verdict) html += `<div class="verdict">${fmt(p.verdict, card)}</div>`;
@@ -1153,6 +1343,10 @@ function renderCard(card) {
 }
 
 async function sendFeedback(card, verdict, correction = "") {
+  if (state.game) {
+    state.game.feedback = state.game.feedback || { ok: 0, wrong: 0 };
+    if (verdict in state.game.feedback) state.game.feedback[verdict]++;
+  }
   try {
     await api(
       "/api/feedback",
@@ -1196,8 +1390,86 @@ $("#btn-wrong-latest").onclick = () => {
   if (c) openWrongSheet(c);
 };
 
+function renderHouseCheckResult(box, res, { textEl, overridesEl, onRuleDisabled }) {
+  box.hidden = false;
+  const conflicts = res.conflicts || [];
+  box.innerHTML = `
+    ${res.fallback_error ? `<div class="muted">（僅用本機檢索：${esc(res.fallback_error)}）</div>` : ""}
+    ${
+      res.polished_text && res.polished_text !== textEl.value.trim()
+        ? `<div><strong>建議條文：</strong>${esc(res.polished_text)} <button type="button" class="btn ghost btn-xs" id="chk-apply-text">套用</button></div>`
+        : `<div><strong>條文檢查：</strong>表達已清楚明確。</div>`
+    }
+    ${
+      res.overrides_guess
+        ? `<div><strong>對應原規則：</strong>${esc(res.overrides_guess)}${
+            overridesEl && res.overrides_guess !== "規則書未明確提及"
+              ? ` <button type="button" class="btn ghost btn-xs" id="chk-apply-ov">帶入</button>`
+              : ""
+          }</div>`
+        : ""
+    }
+    ${
+      conflicts.length
+        ? conflicts
+            .map(
+              (c) => `<div class="house-conflict">
+                <span>⚠ 可能與家規 #${c.rule_id} 衝突：${esc(c.reason)}</span>
+                <button type="button" class="btn danger-ghost btn-xs" data-disable-rule="${c.rule_id}">停用舊家規 #${c.rule_id}</button>
+              </div>`
+            )
+            .join("")
+        : `<div class="muted">✓ 與目前啟用的其他家規無明顯衝突</div>`
+    }`;
+  $("#chk-apply-text", box)?.addEventListener("click", () => {
+    textEl.value = res.polished_text;
+  });
+  $("#chk-apply-ov", box)?.addEventListener("click", () => {
+    if (overridesEl) overridesEl.value = res.overrides_guess;
+  });
+  $$("[data-disable-rule]", box).forEach(
+    (b) =>
+      (b.onclick = async () => {
+        const rid = +b.dataset.disableRule;
+        await api(`/api/games/${state.game.id}/house_rules/${rid}`, jsonBody("PATCH", { enabled: false }));
+        b.disabled = true;
+        b.textContent = `已停用 #${rid}`;
+        await loadHouseRules();
+        onRuleDisabled?.(rid);
+      })
+  );
+}
+
+async function runHouseCheck({ btn, box, textEl, overridesEl }) {
+  const text = textEl.value.trim();
+  if (!text) return toast("請先輸入家規內容");
+  const origLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "檢查中…";
+  box.hidden = false;
+  box.innerHTML = `<span class="trail"><span class="spin"></span>AI 正在整理條文、比對原規則與現有家規…</span>`;
+  try {
+    const res = await api(`/api/games/${state.game.id}/house_rules/check`, jsonBody("POST", { text }));
+    renderHouseCheckResult(box, res, { textEl, overridesEl });
+  } catch (err) {
+    box.innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origLabel;
+  }
+}
+
+function defaultOverrideFromCard(card, p) {
+  const ruleCite = card.cites.find((c) => (c.source || "").startsWith("rule:"));
+  const where = ruleCite ? citeLabel(ruleCite) : "";
+  const v = stripMarks(p.verdict || "").slice(0, 45);
+  if (where && v) return `${where}：${v}`;
+  return where || v || "";
+}
+
 function openWrongSheet(card) {
   const p = parseAnswer(card.raw);
+  const preOverride = defaultOverrideFromCard(card, p);
   const sheet = openSheet(`
     <h2>這個判定哪裡不對？</h2>
     <p class="muted">「${esc(card.question)}」→ ${esc(stripMarks(p.verdict || card.raw).slice(0, 60))}</p>
@@ -1214,9 +1486,20 @@ function openWrongSheet(card) {
         <button type="button" class="icon-btn" data-mic-target="#w-rule" aria-label="用說的">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
       </div>
-      <button class="btn house block" id="w-save">存成家規</button>
+      <div class="house-extra-fields">
+        <input id="w-overrides" value="${esc(preOverride)}" placeholder="對照原規則（選填）" aria-label="對照原規則" autocomplete="off" />
+        <input id="w-group" placeholder="分桌群組（選填，預設「預設」）" aria-label="分桌群組" autocomplete="off" />
+      </div>
+      <div id="w-check-box" class="house-check-box" hidden></div>
+      <div class="row-gap">
+        <button class="btn ghost" type="button" id="w-check">AI 整理與查衝突</button>
+        <button class="btn house" style="flex:1" id="w-save">存成家規</button>
+      </div>
     </div>
     <div class="close-row"><button class="btn ghost block" data-close>取消</button></div>`);
+
+  $("#w-check", sheet).onclick = () =>
+    runHouseCheck({ btn: $("#w-check", sheet), box: $("#w-check-box", sheet), textEl: $("#w-rule", sheet), overridesEl: $("#w-overrides", sheet) });
 
   $("#w-recheck", sheet).onclick = () => {
     const reason = $("#w-reason", sheet).value.trim();
@@ -1229,10 +1512,12 @@ function openWrongSheet(card) {
   $("#w-save", sheet).onclick = async () => {
     const text = $("#w-rule", sheet).value.trim();
     if (!text) return toast("請輸入正確的規則");
+    const overrides = $("#w-overrides", sheet).value.trim();
+    const group = $("#w-group", sheet).value.trim() || "預設";
     try {
       const rule = await api(
         `/api/games/${state.game.id}/house_rules`,
-        jsonBody("POST", { text, note: `糾正自：「${card.question}」`, source: "correction" })
+        jsonBody("POST", { text, overrides, group, note: `糾正自：「${card.question}」`, source: "correction" })
       );
       card.feedback = "wrong";
       sendFeedback(card, "wrong", text);
@@ -1255,14 +1540,27 @@ function openSaveHouseSheet(card, prefill, source) {
       <button type="button" class="icon-btn" data-mic-target="#h-text" aria-label="用說的">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
     </div>
-    <div class="row-gap"><button class="btn house" id="h-save">存成家規</button><button class="btn ghost" data-close>取消</button></div>`);
+    <div class="house-extra-fields">
+      <input id="h-overrides" value="規則書未明確提及" placeholder="對照原規則（選填）" aria-label="對照原規則" autocomplete="off" />
+      <input id="h-group" placeholder="分桌群組（選填，預設「預設」）" aria-label="分桌群組" autocomplete="off" />
+    </div>
+    <div id="h-check-box" class="house-check-box" hidden></div>
+    <div class="row-gap" style="margin-top:.6rem">
+      <button class="btn ghost" type="button" id="h-check">AI 整理與查衝突</button>
+      <button class="btn house" style="flex:1" id="h-save">存成家規</button>
+      <button class="btn ghost" data-close>取消</button>
+    </div>`);
+  $("#h-check", sheet).onclick = () =>
+    runHouseCheck({ btn: $("#h-check", sheet), box: $("#h-check-box", sheet), textEl: $("#h-text", sheet), overridesEl: $("#h-overrides", sheet) });
   $("#h-save", sheet).onclick = async () => {
     const text = $("#h-text", sheet).value.trim();
     if (!text) return toast("請輸入約定內容");
+    const overrides = $("#h-overrides", sheet).value.trim();
+    const group = $("#h-group", sheet).value.trim() || "預設";
     try {
       const rule = await api(
         `/api/games/${state.game.id}/house_rules`,
-        jsonBody("POST", { text, note: `問題：「${card.question}」`, source })
+        jsonBody("POST", { text, overrides, group, note: `問題：「${card.question}」`, source })
       );
       closeSheet();
       loadHouseRules();
@@ -1274,6 +1572,53 @@ function openSaveHouseSheet(card, prefill, source) {
 }
 
 /* ============================== 5 分鐘教學 ============================== */
+function playerCountMatches(label, n) {
+  if (!n) return false;
+  const range = label.match(/(\d+)\s*[-–~～到至]\s*(\d+)/);
+  if (range) return n >= +range[1] && n <= +range[2];
+  const plus = label.match(/(\d+)\s*\+/);
+  if (plus) return n >= +plus[1];
+  const nums = [...label.matchAll(/\d+/g)].map((m) => +m[0]);
+  return nums.includes(n);
+}
+
+function renderHouseNotice() {
+  const active = (state.houseRules || []).filter((r) => r.enabled);
+  if (!active.length) return "";
+  return `<div class="house-notice">
+    <div class="house-notice-head">
+      <strong>本桌特別約定（已啟用 ${active.length} 條家規，優先於原規則）</strong>
+      <button type="button" class="btn ghost btn-xs" id="t-go-house">管理家規</button>
+    </div>
+    <ul>${active.map((r) => `<li>#${r.id} ${esc(r.text)}</li>`).join("")}</ul>
+  </div>`;
+}
+
+function renderSetupExtras(data) {
+  const notes = data.player_count_notes || [];
+  const checks = data.setup_checklist || [];
+  if (!notes.length && !checks.length) return "";
+  const curN = state.match?.players?.length || 0;
+  let html = `<div class="setup-box">`;
+  if (notes.length) {
+    html += `<div><div class="sec-label">依人數調整設置${curN ? `（目前設定 ${curN} 人）` : ""}</div>
+      <div class="player-notes">${notes
+        .map((n) => `<div class="pnote ${playerCountMatches(n.players, curN) ? "active" : ""}"><strong>${esc(n.players)}</strong>${esc(n.note)}</div>`)
+        .join("")}</div></div>`;
+  }
+  if (checks.length) {
+    html += `<div><div class="sec-label">開局擺設核對清單（邊擺邊打勾）</div>
+      <div class="checklist">${checks
+        .map(
+          (item, idx) => `<label class="check-item ${state.setupDone[idx] ? "checked" : ""}">
+          <input type="checkbox" data-chk="${idx}" ${state.setupDone[idx] ? "checked" : ""} />
+          <span>${esc(item)}</span></label>`
+        )
+        .join("")}</div></div>`;
+  }
+  return html + `</div>`;
+}
+
 /** 柴犬＋標題＋說明＋按鈕：空白與錯誤畫面共用。文字都會跳脫；按鈕的 id 是 t-act。 */
 function statePanel(mood, title, msg = "", btn = "", hint = "") {
   return `<div class="panel state-panel">${shibaSVG(mood, 84)}<div class="state-text">
@@ -1304,7 +1649,6 @@ function renderLoading(body) {
 }
 
 const explainBody = (ex) => (ex.text ? esc(ex.text).replace(/\n/g, "<br>") : `<span class="muted">想一個更簡單的說法${dots()}</span>`);
-
 function renderTeach() {
   const body = $("#teach-body");
   const g = state.game;
@@ -1334,41 +1678,121 @@ function renderTeach() {
     return;
   }
 
-  const steps = t.data.steps;
+  const d = t.data;
+  const steps = d.steps;
   const i = Math.min(Math.max(state.step, 0), steps.length - 1);
   state.step = i;
-  const s = steps[i];
-  const ex = state.explain[i];
-  const meta = [t.data.players, t.data.play_time].filter(Boolean).join(" · ");
-  body.innerHTML = `
-    <div class="panel teach-summary">
-      ${shibaSVG("happy", 88)}<p class="big">${esc(t.data.summary)}</p>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
-    </div>
-    <div class="step-card">
-      <div class="step-progress">${steps.map((_, j) => `<span class="${j <= i ? "done" : ""}"></span>`).join("")}</div>
-      <div class="step-count">第 ${i + 1} 步 / 共 ${steps.length} 步</div>
-      <div class="step-title">${esc(s.title)}</div>
-      <ul class="key-points">${(s.key_points || []).map((k) => `<li>${esc(k)}</li>`).join("")}</ul>
-      <p class="say-text">${esc(s.say)}</p>
-      ${s.teacher_tip ? `<div class="teacher-tip"><div class="sec-label">老師這樣講</div>${esc(s.teacher_tip)}</div>` : ""}
-      <div class="refs">${refChips(s.refs)}</div>
-      ${
-        ex
-          ? `<div class="explain-box"><div class="sec-label">換個說法${ex.times > 1 ? `（第 ${ex.times} 次）` : ""}</div>
-             <div class="sec-body">${explainBody(ex)}</div></div>`
-          : ""
-      }
-    </div>
-    <div class="step-nav">
-      <button class="btn" id="st-prev" ${i === 0 ? "disabled" : ""}>上一步</button>
-      <button class="btn" id="st-say">重聽</button>
-      <button class="btn" id="st-confused" ${ex && !ex.done ? "disabled" : ""}>聽不懂</button>
-      <button class="btn next" id="st-next">${i === steps.length - 1 ? "開始玩" : "下一步"}</button>
-    </div>
-    ${faqPanel(t.data.faq)}
-    ${correctionsPanel(t.data.corrections)}
-    <div class="panel row-between"><span class="muted">教學內容不對或規則書更新了？</span><button class="btn ghost" id="st-regen">重新產生</button></div>`;
+  const intro = d.card_intro || {};
+  const introLabel = intro.label || "卡牌與配件";
+  const terms = d.terms || [];
+  const hasCardIntro = !!(intro.say || terms.some((x) => x.brief));
+  const meta = [d.players, d.play_time].filter(Boolean).join(" · ");
+  const totalBars = steps.length + 1;
 
+  const summaryHtml = `
+    <div class="panel teach-summary">
+      ${shibaSVG("happy", 88)}<p class="big">${esc(d.summary)}</p>${meta ? `<p class="meta">${esc(meta)}</p>` : ""}
+    </div>
+    ${renderHouseNotice()}`;
+
+  let mainHtml = "";
+  if (state.inPreIntro) {
+    const ex = state.explain[-1];
+    mainHtml = hasCardIntro
+      ? `<div class="step-card">
+          <div class="step-progress">${Array.from({ length: totalBars }, (_, j) => `<span class="${j === 0 ? "done" : ""}"></span>`).join("")}</div>
+          <div class="step-count">開局前先修 · 認識${esc(introLabel)}</div>
+          <div class="step-title">先認識有哪些${esc(introLabel)}</div>
+          ${intro.key_points?.length ? `<ul class="key-points">${intro.key_points.map((k) => `<li>${esc(k)}</li>`).join("")}</ul>` : ""}
+          ${intro.say ? `<p class="say-text">${esc(intro.say)}</p>` : ""}
+          ${terms.length ? renderCardItems(terms) : ""}
+          <div class="refs">${refChips(intro.refs)}</div>
+          ${
+            ex
+              ? `<div class="explain-box"><div class="sec-label">換個說法${ex.times > 1 ? `（第 ${ex.times} 次）` : ""}</div>
+                 <div class="sec-body">${explainBody(ex)}</div></div>`
+              : ""
+          }
+        </div>
+        <div class="step-nav">
+          <button class="btn" id="st-skip-pre">略過介紹</button>
+          <button class="btn" id="st-say">重聽</button>
+          <button class="btn" id="st-confused" ${ex && !ex.done ? "disabled" : ""}>聽不懂</button>
+          <button class="btn next" id="st-enter">進入教學</button>
+        </div>`
+      : `<div class="step-card">
+          <div class="step-count">開局前先修 · 認識${esc(introLabel)}</div>
+          <div class="step-title">這份教學是舊版格式</div>
+          <p class="say-text">尚未包含各張卡牌／配件的功能簡介。點下方重新產生一次教學，就能啟用完整先修介紹與點擊卡名小卡。</p>
+          <div class="row-gap" style="margin-top:.8rem">
+            <button class="btn primary" id="st-regen-pre">重新產生教學</button>
+            <button class="btn ghost" id="st-skip-pre">先略過，看 5 步教學</button>
+          </div>
+        </div>`;
+  } else {
+    const s = steps[i];
+    const ex = state.explain[i];
+    const doneIdx = i + 1;
+    const isSetupStep = i === 1;
+    mainHtml = `
+      <div class="step-card">
+        <div class="step-progress">${Array.from({ length: totalBars }, (_, j) => `<span class="${j <= doneIdx ? "done" : ""}"></span>`).join("")}</div>
+        <div class="step-count">第 ${i + 1} 步 / 共 ${steps.length} 步</div>
+        <div class="step-title">${esc(s.title)}</div>
+        <ul class="key-points">${(s.key_points || []).map((k) => `<li>${esc(k)}</li>`).join("")}</ul>
+        <p class="say-text">${esc(s.say)}</p>
+        ${isSetupStep ? renderSetupExtras(d) : ""}
+        ${s.teacher_tip ? `<div class="teacher-tip"><div class="sec-label">老師這樣講</div>${esc(s.teacher_tip)}</div>` : ""}
+        <div class="refs">${refChips(s.refs)}</div>
+        ${
+          ex
+            ? `<div class="explain-box"><div class="sec-label">換個說法${ex.times > 1 ? `（第 ${ex.times} 次）` : ""}</div>
+               <div class="sec-body">${explainBody(ex)}</div></div>`
+            : ""
+        }
+      </div>
+      <div class="step-nav">
+        <button class="btn" id="st-prev">上一步</button>
+        <button class="btn" id="st-say">重聽</button>
+        <button class="btn" id="st-confused" ${ex && !ex.done ? "disabled" : ""}>聽不懂</button>
+        <button class="btn next" id="st-next">${i === steps.length - 1 ? "開始玩" : "下一步"}</button>
+      </div>`;
+  }
+
+  body.innerHTML =
+    summaryHtml +
+    mainHtml +
+    faqPanel(d.faq) +
+    correctionsPanel(d.corrections) +
+    `<div class="panel row-between"><span class="muted">教學內容不對或規則書更新了？</span><button class="btn ghost" id="st-regen">重新產生</button></div>`;
+
+  $("#t-go-house")?.addEventListener("click", () => setTab("house"));
+
+  // 開局核對清單勾選
+  $$("[data-chk]", body).forEach(
+    (cb) =>
+      (cb.onchange = () => {
+        state.setupDone[cb.dataset.chk] = cb.checked;
+        sessionStorage.setItem(`tj.chk.${g.id}`, JSON.stringify(state.setupDone));
+        cb.closest(".check-item")?.classList.toggle("checked", cb.checked);
+      })
+  );
+
+  // 先修步驟按鈕
+  const enterSteps = (speak = false) => {
+    state.inPreIntro = false;
+    state.step = 0;
+    sessionStorage.setItem(`tj.inpre.${g.id}`, "0");
+    sessionStorage.setItem(`tj.step.${g.id}`, "0");
+    renderTeach();
+    window.scrollTo({ top: 0 });
+    if (speak && state.tts) speakStep();
+  };
+  $("#st-skip-pre")?.addEventListener("click", () => enterSteps(false));
+  $("#st-enter")?.addEventListener("click", () => enterSteps(true));
+  $("#st-regen-pre")?.addEventListener("click", () => regenerateTutorial());
+
+  // 標準 5 步導覽
   const go = (j) => {
     state.step = j;
     sessionStorage.setItem(`tj.step.${g.id}`, j);
@@ -1376,17 +1800,28 @@ function renderTeach() {
     window.scrollTo({ top: 0 });
     if (state.tts) speakStep();
   };
-  $("#st-prev").onclick = () => go(i - 1);
-  $("#st-next").onclick = () => {
+  $("#st-prev")?.addEventListener("click", () => {
+    if (i === 0) {
+      state.inPreIntro = true;
+      sessionStorage.setItem(`tj.inpre.${g.id}`, "1");
+      renderTeach();
+      window.scrollTo({ top: 0 });
+      if (state.tts) speakStep();
+      return;
+    }
+    go(i - 1);
+  });
+  $("#st-next")?.addEventListener("click", () => {
     if (i < steps.length - 1) return go(i + 1);
     setTab("judge");
     toast("開始遊戲！有問題就按住下方按鈕問");
-  };
-  $("#st-say").onclick = () => speakStep(true);
-  $("#st-confused").onclick = () => explainStep(i);
+  });
+  $("#st-say")?.addEventListener("click", () => speakStep(true));
+  $("#st-confused")?.addEventListener("click", () => explainStep(state.inPreIntro ? -1 : i));
   $("#st-regen").onclick = () => confirm("重新產生 5 分鐘教學？") && regenerateTutorial();
   $$(".ref-chip", body).forEach((b) => (b.onclick = () => showRef(b.dataset.ref)));
   $$("[data-faq-ask]", body).forEach((b) => (b.onclick = () => ask(b.dataset.faqAsk)));
+  $$("[data-card-ask]", body).forEach((b) => (b.onclick = () => ask(`「${b.dataset.cardAsk}」怎麼用？有什麼限制或容易搞錯的地方？`)));
   highlightTerms(body);
 }
 
@@ -1423,6 +1858,13 @@ function correctionsPanel(list) {
 }
 
 function speakStep(force) {
+  if (state.inPreIntro) {
+    const intro = state.tutorial?.data?.card_intro;
+    const ex = state.explain[-1];
+    if (force && ex?.text) return Speech.speak(ex.text);
+    if (intro?.say) Speech.speak(`先認識有哪些${intro.label || "卡牌與配件"}。${intro.say}`);
+    return;
+  }
   const s = state.tutorial?.data?.steps?.[state.step];
   if (!s) return;
   const ex = state.explain[state.step];
@@ -1432,21 +1874,23 @@ function speakStep(force) {
 async function explainStep(i) {
   const prev = state.explain[i];
   const times = (prev?.times || 0) + 1;
+  const previous_text = prev?.text || "";
   const ex = (state.explain[i] = { text: "", times, done: false });
+  const isCurrent = () => state.tab === "teach" && ((i === -1 && state.inPreIntro) || (i >= 0 && !state.inPreIntro && state.step === i));
   renderTeach();
   try {
-    await sse(`/api/games/${state.game.id}/tutorial/explain`, { step: i, times }, (ev) => {
+    await sse(`/api/games/${state.game.id}/tutorial/explain`, { step: i, times, previous_text }, (ev) => {
       if (ev.type === "text") ex.text += ev.text;
       if (ev.type === "error") ex.text = ev.text;
       // 串流中只更新「換個說法」這一格；整頁重畫會讓柴犬的動畫一直重來
-      const box = state.tab === "teach" && state.step === i && $("#teach-body .explain-box .sec-body");
+      const box = isCurrent() && $("#teach-body .explain-box .sec-body");
       if (box) box.innerHTML = explainBody(ex);
     });
   } catch (err) {
     ex.text = `連線失敗：${err.message}`;
   }
   ex.done = true;
-  if (state.tab === "teach" && state.step === i) {
+  if (isCurrent()) {
     renderTeach();
     if (state.tts) Speech.speak(ex.text);
   }
@@ -1457,6 +1901,8 @@ async function regenerateTutorial() {
     state.tutorial = await api(`/api/games/${state.game.id}/tutorial`, { method: "POST" });
     state.explain = {};
     state.step = 0;
+    state.inPreIntro = true;
+    sessionStorage.removeItem(`tj.inpre.${state.game.id}`);
     renderTeach();
     tick();
   } catch (err) {
@@ -1571,27 +2017,159 @@ async function loadHouseRules() {
     state.houseRules = [];
   }
   if (state.tab === "house") renderHouse();
+  if (state.tab === "teach") renderTeach();
 }
 
-const SOURCE_LABEL = { manual: "手動新增", correction: "糾正 AI", not_in_rulebook: "規則書沒寫" };
+const SOURCE_LABEL = { manual: "手動新增", correction: "糾正 AI", not_in_rulebook: "規則書沒寫", import: "匯入" };
+
+function openEditHouseSheet(r) {
+  const sheet = openSheet(`
+    <h2>編輯家規 #${r.id}</h2>
+    <p class="muted">直接修正語音錯字、補上對照的原規則或調整分桌群組（編號不變）。</p>
+    <div class="input-row">
+      <textarea id="e-text" rows="3" aria-label="家規內容">${esc(r.text)}</textarea>
+      <button type="button" class="icon-btn" data-mic-target="#e-text" aria-label="用說的">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg></button>
+    </div>
+    <div class="house-extra-fields">
+      <label class="field"><span>對應原規則（選填）</span>
+        <input id="e-overrides" value="${esc(r.overrides || "")}" placeholder="例：規則書 p.3 規定休想不能擋拆除" autocomplete="off" /></label>
+      <label class="field"><span>分桌群組</span>
+        <input id="e-group" value="${esc(r.group || "預設")}" placeholder="預設" autocomplete="off" /></label>
+      <label class="field"><span>備註（選填）</span>
+        <input id="e-note" value="${esc(r.note || "")}" autocomplete="off" /></label>
+    </div>
+    <div id="e-check-box" class="house-check-box" hidden></div>
+    <div class="row-gap" style="margin-top:.75rem">
+      <button class="btn ghost" type="button" id="e-check">AI 整理與查衝突</button>
+      <button class="btn primary" style="flex:1" id="e-save">儲存變更</button>
+      <button class="btn ghost" data-close>取消</button>
+    </div>`);
+  $("#e-check", sheet).onclick = () =>
+    runHouseCheck({ btn: $("#e-check", sheet), box: $("#e-check-box", sheet), textEl: $("#e-text", sheet), overridesEl: $("#e-overrides", sheet) });
+  $("#e-save", sheet).onclick = async () => {
+    const text = $("#e-text", sheet).value.trim();
+    if (!text) return toast("家規內容不能是空的");
+    try {
+      await api(
+        `/api/games/${state.game.id}/house_rules/${r.id}`,
+        jsonBody("PATCH", {
+          text,
+          overrides: $("#e-overrides", sheet).value.trim(),
+          group: $("#e-group", sheet).value.trim() || "預設",
+          note: $("#e-note", sheet).value.trim(),
+        })
+      );
+      closeSheet();
+      loadHouseRules();
+      toast(`已更新家規 #${r.id}`);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
+function openImportHouseSheet() {
+  const sheet = openSheet(`
+    <h2>匯入家規</h2>
+    <p class="muted">可上傳之前匯出的 .txt 檔案，或直接貼上多條家規（支援匯出格式、JSON 或每行一條）。</p>
+    <label class="field"><span>選擇檔案（選填）</span>
+      <input id="imp-file" type="file" accept=".txt,.json,text/plain,application/json" /></label>
+    <label class="field"><span>或直接貼上家規內容</span>
+      <textarea id="imp-text" rows="6" placeholder="#1 休想卡可以擋拆除卡&#10;    原規則：規則書 p.3 不能取消拆除卡"></textarea></label>
+    <div class="house-extra-fields">
+      <label class="field"><span>預設群組名稱</span>
+        <input id="imp-group" value="預設" placeholder="例如：新手桌、老手局" autocomplete="off" /></label>
+      <label class="field"><span>匯入方式</span>
+        <select id="imp-mode" style="min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);padding:0 .6rem;font:inherit">
+          <option value="merge">合併新增（保留現有家規，跳過重複）</option>
+          <option value="replace">全部覆蓋（清除現有家規後匯入）</option>
+        </select></label>
+    </div>
+    <div class="row-gap" style="margin-top:.85rem">
+      <button class="btn primary" style="flex:1" id="imp-submit">開始匯入</button>
+      <button class="btn ghost" data-close>取消</button>
+    </div>`);
+  $("#imp-file", sheet).onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    $("#imp-text", sheet).value = await file.text();
+  };
+  $("#imp-submit", sheet).onclick = async () => {
+    const text = $("#imp-text", sheet).value.trim();
+    if (!text) return toast("請選擇檔案或貼上要匯入的內容");
+    const mode = $("#imp-mode", sheet).value;
+    if (mode === "replace" && !confirm("確定要清除現有全部家規並以匯入內容取代嗎？")) return;
+    try {
+      const res = await api(
+        `/api/games/${state.game.id}/house_rules/import`,
+        jsonBody("POST", { text, mode, group: $("#imp-group", sheet).value.trim() || "預設" })
+      );
+      closeSheet();
+      loadHouseRules();
+      toast(`已匯入 ${res.added} 條家規`);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+}
+
 function renderHouse() {
   const list = $("#house-list");
+  const groupsEl = $("#house-groups");
   const rules = state.houseRules;
+  const groups = ["全部", ...new Set(rules.map((r) => (r.group || "預設").trim() || "預設"))];
+  if (!groups.includes(state.houseGroup)) state.houseGroup = "全部";
+
+  if (groupsEl) {
+    groupsEl.innerHTML =
+      groups.length > 2
+        ? groups.map((g) => `<button type="button" class="chip ${state.houseGroup === g ? "active" : ""}" data-hg="${esc(g)}">${esc(g)}</button>`).join("") +
+          (state.houseGroup !== "全部" ? `<button type="button" class="chip" id="hg-activate">只啟用「${esc(state.houseGroup)}」</button>` : "")
+        : "";
+    $$("[data-hg]", groupsEl).forEach(
+      (b) =>
+        (b.onclick = () => {
+          state.houseGroup = b.dataset.hg;
+          renderHouse();
+        })
+    );
+    $("#hg-activate", groupsEl)?.addEventListener("click", async () => {
+      await api(`/api/games/${state.game.id}/house_rules/group`, jsonBody("POST", { group: state.houseGroup }));
+      toast(`已切換為只啟用「${state.houseGroup}」群組家規`);
+      loadHouseRules();
+    });
+  }
+
+  const shown = state.houseGroup === "全部" ? rules : rules.filter((r) => ((r.group || "預設").trim() || "預設") === state.houseGroup);
   const on = rules.filter((r) => r.enabled).length;
-  list.innerHTML = rules.length
+  list.innerHTML = shown.length
     ? `<p class="muted">啟用中 ${on} 條 / 共 ${rules.length} 條</p>` +
-      rules
+      shown
         .map(
           (r) => `<div class="house-item ${r.enabled ? "" : "off"}">
           <div class="text">#${r.id} ${esc(r.text)}</div>
-          <div class="note"><span class="src-badge">${SOURCE_LABEL[r.source] || r.source}</span>${r.note ? ` · ${esc(r.note)}` : ""}</div>
+          ${
+            r.overrides
+              ? `<div class="house-compare"><div><span class="orig-tag">原規則</span>${esc(r.overrides)}</div></div>`
+              : ""
+          }
+          <div class="note">${r.group && r.group !== "預設" ? `<span class="grp-badge">${esc(r.group)}</span>` : ""}<span class="src-badge">${SOURCE_LABEL[r.source] || r.source}</span>${r.note ? ` · ${esc(r.note)}` : ""}</div>
           <div class="row-gap">
+            <button class="btn" data-edit="${r.id}">編輯</button>
             <button class="btn" data-toggle="${r.id}">${r.enabled ? "停用" : "啟用"}</button>
             <button class="btn danger-ghost" data-del="${r.id}">刪除</button>
           </div></div>`
         )
         .join("")
-    : `<p class="muted">還沒有家規。</p>`;
+    : `<p class="muted">${rules.length ? "這個群組裡沒有家規。" : "還沒有家規。"}</p>`;
+  $$("[data-edit]", list).forEach(
+    (b) =>
+      (b.onclick = () => {
+        const r = rules.find((x) => x.id === +b.dataset.edit);
+        if (r) openEditHouseSheet(r);
+      })
+  );
   $$("[data-toggle]", list).forEach(
     (b) =>
       (b.onclick = async () => {
@@ -1613,14 +2191,43 @@ function renderHouse() {
   $("#feedback-stats").textContent = `判定回饋：OK ${fb.ok} 次 · 判錯 ${fb.wrong} 次`;
 }
 
+if ($("#btn-house-check")) {
+  $("#btn-house-check").onclick = () => {
+    const form = $("#house-form");
+    runHouseCheck({
+      btn: $("#btn-house-check"),
+      box: $("#house-check-box"),
+      textEl: $("textarea", form),
+      overridesEl: $("input[name=overrides]", form),
+    });
+  };
+}
+
+if ($("#house-import-btn")) $("#house-import-btn").onclick = openImportHouseSheet;
+
 $("#house-form").onsubmit = async (e) => {
   e.preventDefault();
-  const ta = $("textarea", e.target);
+  const form = e.target;
+  const ta = $("textarea", form);
+  const ov = $("input[name=overrides]", form);
+  const gp = $("input[name=group]", form);
   const text = ta.value.trim();
   if (!text) return;
   try {
-    const r = await api(`/api/games/${state.game.id}/house_rules`, jsonBody("POST", { text, source: "manual" }));
+    const r = await api(
+      `/api/games/${state.game.id}/house_rules`,
+      jsonBody("POST", {
+        text,
+        overrides: ov.value.trim(),
+        group: gp.value.trim() || "預設",
+        source: "manual",
+      })
+    );
     ta.value = "";
+    ov.value = "";
+    gp.value = "";
+    $("#house-check-box").hidden = true;
+    $("#house-check-box").innerHTML = "";
     toast(`已新增家規 #${r.id}`);
     loadHouseRules();
   } catch (err) {
@@ -1656,7 +2263,7 @@ async function renderBook() {
     `狀態：${esc({ ready: "就緒", indexing: "建立索引中", error: "錯誤", empty: "沒有檔案" }[g.status] || g.status)}${g.status_detail ? `（${esc(g.status_detail)}）` : ""}`,
     `${g.page_count} 頁 · ${g.chunk_count} 個段落${g.media?.length ? `（含教學錄音逐字稿）` : ""}`,
     `檢索：BM25 關鍵字${g.embed_model ? ` + 向量（${esc(g.embed_model)}）` : "（未使用向量）"}`,
-    h ? `模型：${esc(h.model)}${h.api_key_env ? "" : `（未偵測到 ${h.provider === "gemini" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY"} 環境變數）`}` : "",
+    h ? `模型：${esc(h.model)}${h.provider ? `（${esc(h.provider)}）` : ""}${h.api_key_env ? "" : `（未偵測到 ${h.provider === "gemini" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY"} 環境變數）`}` : "",
     emb?.error ? `向量模型錯誤：${esc(emb.error)}` : "",
   ]
     .filter(Boolean)
