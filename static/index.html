@@ -74,7 +74,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="11" height="15" rx="2" /><path d="M9 4V3a2 2 0 012-2h7a2 2 0 012 2v13a2 2 0 01-2 2h-3" /><path d="M7.5 9h4M7.5 12.5h4" /></svg>
       </button>
       <button class="icon-btn" id="btn-tts" aria-label="自動朗讀回答" title="自動朗讀回答">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path class="wave" d="M16 8.5a5 5 0 010 7M18.5 6a8.5 8.5 0 010 12" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5h3L12 5.5v13l-4.5-4h-3a1 1 0 01-1-1v-3a1 1 0 011-1z" /><path class="wave" d="M15.5 9a4 4 0 010 6M18.5 6.5a7.5 7.5 0 010 11" /></svg>
       </button>
     </header>
 
@@ -89,6 +89,7 @@
     <main id="tab-judge" class="tab" hidden>
       <div id="thread" class="thread">
         <div class="empty-thread">
+          <div class="mascot" data-shiba="idle" data-size="112"></div>
           <p class="big">有規則問題？按住下方按鈕直接說。</p>
           <p class="muted">每個判定都會附上規則書頁碼與原文。規則書沒寫的，會直接告訴你。</p>
         </div>
@@ -181,10 +182,11 @@
     </footer>
 
     <nav class="tabbar" aria-label="主要分頁">
-      <button data-tab="teach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11a3 3 0 013 3v11H7a3 3 0 01-3-3V5z" /><path d="M8 9h6M8 13h4" /></svg>教學</button>
-      <button data-tab="judge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M5 7h14M7 7l-3 7a3 3 0 006 0L7 7zM17 7l-3 7a3 3 0 006 0l-3-7z" /></svg>裁判</button>
-      <button data-tab="house"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9H4z" /><path d="M10 20v-5h4v5" /></svg>家規</button>
-      <button data-tab="book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></svg>規則書</button>
+      <!-- 同一套線條圖示：24px 格線、圓角收尾；目前的分頁會填色並加底色（style.css） -->
+      <button data-tab="teach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5L12 5l9.5 4.5L12 14z" /><path d="M6.5 11.6v4.2c3 2.6 8 2.6 11 0v-4.2M21.5 9.5v5" /></svg>教學</button>
+      <button data-tab="judge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8.5h10.5a1.5 1.5 0 011.5 1.5v1.5a1.5 1.5 0 01-1.5 1.5h-5.1A5.5 5.5 0 119 8.5z" /><circle cx="9" cy="14" r="1.6" /><path d="M5.4 9.9L3 6.8" /></svg>裁判</button>
+      <button data-tab="house"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11.5L12 4l8.5 7.5" /><path d="M5.5 10v9a1 1 0 001 1h11a1 1 0 001-1v-9" /><path d="M10 20v-5h4v5" /></svg>家規</button>
+      <button data-tab="book"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V7.5z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></svg>規則書</button>
     </nav>
   </section>
 
@@ -203,6 +205,7 @@
   <!-- 給螢幕閱讀器的即時播報：提示訊息、讀取完成或失敗 -->
   <div id="sr-live" class="sr-only" role="status" aria-live="polite"></div>
 
+  <script src="/static/shiba.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -20,11 +20,16 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ["TJ_DATA_DIR"] = tempfile.mkdtemp(prefix="tj-test-")
 os.environ["TJ_USE_EMBEDDINGS"] = "0"
+# 不管 .env 怎麼設，都固定用 Claude 後端與預設值（已存在的環境變數優先於 .env）
+os.environ["TJ_PROVIDER"] = "claude"
+os.environ["TJ_MODEL"] = "claude-opus-5-5"
+os.environ["TJ_EFFORT_JUDGE"] = "medium"
 
 import anthropic  # noqa: E402
 import httpx2  # noqa: E402
 
-from app import config, llm, store  # noqa: E402
+from app import config, store  # noqa: E402
+from app import llm_claude as llm  # noqa: E402  這份測試專門測 Claude 後端
 from app.retrieval import GameIndex  # noqa: E402
 
 

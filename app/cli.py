@@ -4,6 +4,7 @@ uv run python -m app.cli add "遊戲名稱" rule_book/xxx.pdf [更多.pdf]
 uv run python -m app.cli list
 uv run python -m app.cli search <game_id> "這張跟這張可以同時出嗎"
 uv run python -m app.cli tutorial <game_id>
+uv run python -m app.cli models          列出你的金鑰能用的模型
 """
 
 import argparse
@@ -30,6 +31,7 @@ def main() -> None:
     s.add_argument("-k", type=int, default=config.TOP_K)
     t = sub.add_parser("tutorial", help="產生 5 分鐘教學（需要 API 金鑰）")
     t.add_argument("game_id")
+    sub.add_parser("models", help="列出目前的金鑰能用的模型（依 TJ_PROVIDER）")
     w = sub.add_parser("transcribe", help="把教學錄音轉成逐字稿（本機 Whisper，結果會快取給網頁版使用）")
     w.add_argument("audio", nargs="+", type=Path)
     args = ap.parse_args()
@@ -51,6 +53,10 @@ def main() -> None:
                   f"{sum(len(s['text']) for s in segs)} 字（{result['device']}）")
         return
 
+    if args.cmd == "models":
+        list_models()
+        return
+
     if args.cmd == "add":
         game = store.create_game(args.name)
         for pdf in args.pdfs:
@@ -70,6 +76,22 @@ def main() -> None:
     elif args.cmd == "tutorial":
         jobs.run_tutorial(args.game_id)
         print(json.dumps(store.get_tutorial(args.game_id), ensure_ascii=False, indent=2))
+
+
+def list_models() -> None:
+    print(f"目前使用：{config.PROVIDER} / {config.MODEL}\n")
+    if config.PROVIDER == "gemini":
+        from .llm_gemini import client
+
+        for m in client().models.list():
+            actions = m.supported_actions or []
+            if "generateContent" in actions:
+                print(f"{m.name.removeprefix('models/'):<40} {m.display_name or ''}")
+    else:
+        from .llm_claude import client
+
+        for m in client().models.list():
+            print(f"{m.id:<40} {m.display_name}")
 
 
 if __name__ == "__main__":

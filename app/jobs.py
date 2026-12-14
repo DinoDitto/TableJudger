@@ -11,7 +11,11 @@ import queue
 import threading
 from pathlib import Path
 
+import pymupdf
+
 from . import llm, store
+
+PROVIDER_NAME = {"gemini": "Gemini", "claude": "Claude"}[llm.PROVIDER]
 from .ingest import IngestError, ingest_pdf, render_page_image
 from .retrieval import GameIndex, drop_index
 from .transcribe import chunk_transcript, transcribe
@@ -75,28 +79,40 @@ def run_index(game_id: str) -> None:
     meta = store.get_game(game_id)
     gdir = store.game_dir(game_id)
 
-    def status(detail: str):
-        store.update_game(game_id, status="indexing", status_detail=detail, error=None)
+    def status(detail: str, stage: str, progress: float | None = None):
+        """stage：pdf／ocr／audio／embed，前端依此畫進度步驟；progress 是 0～1，不知道進度時為 None。"""
+        if progress is not None:
+            progress = round(min(max(progress, 0.0), 1.0), 3)
+        store.update_game(
+            game_id, status="indexing", status_detail=detail, status_stage=stage, status_progress=progress, error=None
+        )
+
+    page_counts: dict[Path, int] = {}
 
     def ocr(pdf_path: Path, page_no: int) -> str:
-        """沒有文字層的頁面交給 Claude 辨識；結果依檔案內容雜湊快取，重建索引不會重複付費。"""
+        """沒有文字層的頁面交給模型看圖辨識；結果依檔案內容雜湊快取，重建索引不會重複付費。"""
         digest = hashlib.sha1(pdf_path.read_bytes()).hexdigest()[:16]
         cache = gdir / "ocr" / f"{digest}_p{page_no}.txt"
         if cache.exists():
             return cache.read_text(encoding="utf-8")
-        status(f"用 Claude 辨識圖片文字：{pdf_path.name} 第 {page_no} 頁")
+        if pdf_path not in page_counts:
+            with pymupdf.open(pdf_path) as doc:
+                page_counts[pdf_path] = doc.page_count
+        total = page_counts[pdf_path]
+        status(f"用 {PROVIDER_NAME} 辨識圖片文字：{pdf_path.name} 第 {page_no}/{total} 頁", "ocr", (page_no - 1) / total)
         try:
             text = llm.ocr_page(render_page_image(pdf_path, page_no), pdf_path.stem, page_no)
         except llm.TurnError as e:
-            raise IngestError(f"{pdf_path.name} 第 {page_no} 頁是圖片，需要 Claude 辨識文字，但失敗了：{e}") from e
+            raise IngestError(f"{pdf_path.name} 第 {page_no} 頁是圖片，需要 {PROVIDER_NAME} 辨識文字，但失敗了：{e}") from e
         cache.parent.mkdir(exist_ok=True)
         cache.write_text(text, encoding="utf-8")
         return text
 
     try:
         all_pages, all_chunks, files = [], [], []
+        n_files = len(meta["files"])
         for i, f in enumerate(meta["files"]):
-            status(f"解析 PDF：{f['name']}")
+            status(f"解析 PDF：{f['name']}", "pdf", i / n_files if n_files > 1 else None)
             pages, chunks = ingest_pdf(gdir / "files" / f["name"], f["label"], i, ocr=ocr)
             all_pages += [{"file": p.file, "page": p.page, "text": p.text, "ocr": p.needs_ocr} for p in pages]
             all_chunks += chunks
@@ -105,13 +121,20 @@ def run_index(game_id: str) -> None:
             raise IngestError("還沒有上傳規則書。")
 
         media = []
+        n_media = len(meta.get("media", []))
         for j, m in enumerate(meta.get("media", [])):
             entry = {**m, "error": None}
-            status(f"教學錄音轉文字：{m['name']}（載入語音模型）")
+            # 進度條是所有錄音合起來的進度；文字顯示目前這一段
+            count = f"（第 {j + 1}/{n_media} 段）" if n_media > 1 else ""
+            status(f"教學錄音轉文字：{m['name']}{count}（載入語音模型）", "audio", j / n_media)
             try:
                 result = transcribe(
                     store.media_path(game_id, m["name"]),
-                    progress=_throttled(lambda p, name=m["name"]: status(f"教學錄音轉文字：{name} {p:.0%}")),
+                    progress=_throttled(
+                        lambda p, name=m["name"], j=j, count=count: status(
+                            f"教學錄音轉文字：{name}{count} {p:.0%}", "audio", (j + p) / n_media
+                        )
+                    ),
                 )
                 all_chunks += chunk_transcript(result, m["label"], j)
                 entry.update(duration=result["duration"], segments=len(result["segments"]))
@@ -120,12 +143,12 @@ def run_index(game_id: str) -> None:
                 entry["error"] = f"{type(e).__name__}: {e}"
             media.append(entry)
 
-        status("載入向量模型（第一次會下載，請稍候）…")
+        status("載入向量模型（第一次會下載，請稍候）…", "embed")
         store.save_pages(game_id, all_pages)
         index = GameIndex.build(
             gdir,
             all_chunks,
-            progress=lambda done, total: status(f"計算向量 {done}/{total}"),
+            progress=lambda done, total: status(f"計算向量 {done}/{total}", "embed", done / total if total else None),
         )
         drop_index(game_id)
         store.update_game(
@@ -133,6 +156,8 @@ def run_index(game_id: str) -> None:
             files=files,
             media=media,
             status="ready",
+            status_stage=None,
+            status_progress=None,
             status_detail="" if index.embeddings is not None else "向量模型無法使用，目前只用關鍵字檢索",
             chunk_count=len(all_chunks),
             page_count=len(all_pages),
@@ -142,10 +167,17 @@ def run_index(game_id: str) -> None:
         store.set_tutorial(game_id, status="generating", error=None)
         enqueue("tutorial", game_id)
     except IngestError as e:
-        store.update_game(game_id, status="error", status_detail="", error=str(e))
+        store.update_game(game_id, status="error", status_detail="", status_stage=None, status_progress=None, error=str(e))
     except Exception as e:  # noqa: BLE001
         log.exception("indexing failed")
-        store.update_game(game_id, status="error", status_detail="", error=f"{type(e).__name__}: {e}")
+        store.update_game(
+            game_id,
+            status="error",
+            status_detail="",
+            status_stage=None,
+            status_progress=None,
+            error=f"{type(e).__name__}: {e}",
+        )
 
 
 def run_tutorial(game_id: str) -> None:

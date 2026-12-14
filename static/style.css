@@ -37,6 +37,19 @@
   /* 卡牌名稱的顏色（AI 依卡片實際顏色或作用挑），深色底上對比都 ≥ 4.5 */
   --c-red: #ff7b7b; --c-orange: #ffa24d; --c-yellow: #f2cc3d; --c-green: #7fdc5a; --c-teal: #3fd0c9;
   --c-blue: #6cb2ff; --c-purple: #c39bff; --c-pink: #ff86c8; --c-brown: #d6a77a; --c-gray: #c5ccd6;
+  /* 吉祥物柴犬（static/shiba.js） */
+  --shiba-fur: #e8893f; --shiba-cream: #fff4e4; --shiba-ear: #ffcfa1; --shiba-ink: #2b170b;
+  --shiba-line: #3a2010; --shiba-blush: #ff8b74; --shiba-brass: #f2b04c; --shiba-page: #fffaf0;
+  --low: #e39a6b;           /* 低信心：灰橘（不是錯誤，所以不用紅色） */
+  /* 立體感：按鈕底下的「厚度」、卡片疊在桌上的邊與陰影 */
+  --edge-neutral: #0a0705;
+  --card-edge: rgba(0, 0, 0, .35);
+  --bounce: cubic-bezier(.34, 1.56, .64, 1);
+  --card-shadow: 0 1px 0 var(--card-edge), 0 10px 24px -16px var(--shadow);
+  /* 桌面質感：極淡的毛氈雜訊＋燈下的暈影（中間亮、四周暗） */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 .94 0 0 0 0 .86 0 0 0 .1 0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23g)'/%3E%3C/svg%3E");
+  --lamp: rgba(255, 210, 150, .05);
+  --vignette: rgba(0, 0, 0, .42);
   color-scheme: dark;       /* 原生控制項（選擇檔案鈕、捲軸）跟著深色 */
   --radius: 14px;
   --composer-h: 0px;
@@ -81,6 +94,14 @@
   --err-bg: #fbe8e4; --err-line: #eba79e; --err-text: #9b1c24;
   --c-red: #a11f27; --c-orange: #8f3b00; --c-yellow: #6b4c00; --c-green: #215f0c; --c-teal: #075a55;
   --c-blue: #1a4fa3; --c-purple: #6230b8; --c-pink: #981d60; --c-brown: #724820; --c-gray: #4f453c;
+  /* 淺色底上柴犬的外框要深一點，白色部位才不會和背景糊在一起 */
+  --shiba-fur: #e3803a; --shiba-line: #4a2a14; --shiba-brass: #f0a83c;
+  --low: #9a4a2a;
+  --edge-neutral: #d3c3aa;
+  --card-edge: rgba(110, 80, 45, .16);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .25 0 0 0 0 .15 0 0 0 .08 0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23g)'/%3E%3C/svg%3E");
+  --lamp: rgba(255, 255, 255, .5);
+  --vignette: rgba(110, 80, 45, .1);
   color-scheme: light;
 }
 
@@ -94,6 +115,29 @@ html, body { margin: 0; background: var(--bg); color: var(--text); }
 body {
   font-family: var(--font); /* 圓體從 Google Fonts 載入；沒網路時退回手機內建的黑體 */
   line-height: 1.6;
+  isolation: isolate; /* 下面兩層固定的背景畫在 body 底色之上、所有內容之下 */
+}
+/* 桌面質感：毛氈雜訊＋燈下暈影。用固定定位的一層（iOS 不支援 background-attachment: fixed） */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  background:
+    radial-gradient(ellipse 90% 55% at 50% 10%, var(--lamp), transparent 70%),
+    radial-gradient(ellipse 130% 100% at 50% 35%, transparent 55%, var(--vignette)),
+    var(--grain);
+}
+/* 背景浮水印：右下角一隻大柴犬剪影（shiba-mark.svg 當遮罩，顏色跟著主題）。
+   在卡片後面，不影響文字對比；遊戲頁時移到分頁列與提問列上方 */
+body::before {
+  content: ""; position: fixed; z-index: -1; pointer-events: none;
+  right: max(8px, calc((100vw - 680px) / 2 + 8px));
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  width: min(60vw, 300px, 42vh); aspect-ratio: 1;
+  background: var(--text); opacity: .05;
+  -webkit-mask: url(/static/shiba-mark.svg) center / contain no-repeat;
+          mask: url(/static/shiba-mark.svg) center / contain no-repeat;
+}
+body:has(#view-game:not([hidden]))::before {
+  bottom: calc(62px + var(--composer-h) + env(safe-area-inset-bottom, 0px) + 6px);
 }
 
 /* ---------- 觸控基礎 ---------- */
@@ -103,9 +147,10 @@ button, a, summary, label, [role="button"], input[type="file"] { touch-action: m
 button, summary, .btn, .chip, .tabbar {
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-/* 按下立刻有回饋（手指一碰就變，不等放開） */
-.btn, .chip, .game-card, .ref-chip, .cite, .icon-btn, .tabbar button, .hold-btn, .wrong-btn, .seg, .faq-item summary, .turn-pill {
-  transition: transform 120ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+/* 按下立刻有回饋（手指一碰就變，不等放開）；放開時稍微回彈 */
+.btn, .chip, .game-card, .ref-chip, .cite, .icon-btn, .tabbar button, .hold-btn, .wrong-btn, .seg, .faq-item summary, .turn-pill, .theme-btn {
+  transition: transform 260ms var(--bounce), box-shadow 260ms var(--bounce),
+    background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
 }
 [hidden] { display: none !important; }
 /* 用鍵盤操作時看得到焦點在哪（滑鼠、手指點擊不會出現） */
@@ -127,7 +172,109 @@ p { margin: .4rem 0; }
 .big { font-size: 1.15rem; font-weight: 600; }
 .hint { color: var(--muted); font-size: .85rem; margin-top: .75rem; }
 
-svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* 所有線條圖示同一套規格：24px 格線、線寬 2.25、圓角收尾 */
+svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- 吉祥物柴犬（static/shiba.js 畫的 SVG） ----------
+   顏色都用 class 指定，深淺主題換一組 --shiba-* 就好；線寬寫在 SVG 屬性上。
+   動畫只動 transform / opacity；減少動態效果時由最下面的規則停住，停在預設姿勢。 */
+.shiba { width: 120px; height: 120px; fill: none; stroke: none; overflow: visible; flex: none; }
+.shiba .s-fur { fill: var(--shiba-fur); }
+.shiba .s-cream { fill: var(--shiba-cream); }
+.shiba .s-ear { fill: var(--shiba-ear); }
+.shiba .s-ink { fill: var(--shiba-ink); }
+.shiba .s-white { fill: #fff; }
+.shiba .s-blush { fill: var(--shiba-blush); opacity: .5; }
+.shiba .s-brass { fill: var(--shiba-brass); }
+.shiba .s-cover { fill: var(--rule); }
+.shiba .s-page { fill: var(--shiba-page); }
+.shiba .s-tongue { fill: #ff7b8c; }
+.shiba .s-mark { fill: var(--rule); }
+.shiba .s-q { fill: var(--house); font-family: var(--font); }
+.shiba .s-ln { stroke: var(--shiba-line); stroke-linejoin: round; }
+.shiba .s-outline { fill: none; stroke: var(--shiba-line); stroke-linejoin: round; }
+.shiba [class*="s-st-"] { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.shiba .s-st-ink { stroke: var(--shiba-ink); }
+.shiba .s-st-line { stroke: var(--shiba-line); }
+.shiba .s-st-fur { stroke: var(--shiba-fur); }
+.shiba .s-st-cream { stroke: var(--shiba-cream); }
+.shiba .s-st-cord { stroke: var(--rule); }
+.shiba .s-st-white { stroke: #fff; }
+.shiba .s-st-soft { stroke: var(--shiba-line); opacity: .45; }
+/* 各部位的轉軸（座標是 120×120 畫布上的位置） */
+.shiba .s-tail { transform-box: view-box; transform-origin: 84px 99px; animation: s-wag 1.8s ease-in-out infinite; }
+.shiba .s-head { transform-box: view-box; transform-origin: 60px 74px; }
+.shiba .s-ear-l { transform-box: view-box; transform-origin: 40px 33px; }
+.shiba .s-ear-r { transform-box: view-box; transform-origin: 80px 33px; }
+.shiba .s-eyes { transform-box: fill-box; transform-origin: center; animation: s-blink 4.6s infinite; }
+.shiba .s-arm { transform-box: view-box; transform-origin: 80px 88px; animation: s-wave .9s ease-in-out infinite; }
+.shiba .s-flip { transform-box: view-box; transform-origin: 60px 98px; animation: s-flip 2.6s ease-in-out infinite; }
+.shiba .s-dot { transform-box: fill-box; transform-origin: center; animation: s-dot 1.2s ease-in-out infinite; }
+.shiba .s-q { animation: s-bob 1.8s ease-in-out infinite; }
+.shiba .s-spark { transform-box: fill-box; transform-origin: center; animation: s-twinkle 1.6s ease-in-out infinite; }
+/* 表情 */
+.shiba.is-happy .s-tail, .shiba.is-wave .s-tail { animation-duration: .5s; }
+.shiba.is-happy .s-eyes { animation: none; }
+.shiba.is-happy .s-all { animation: s-hop 1s ease-in-out infinite; }
+.shiba.is-think .s-head { animation: s-tilt 2.6s ease-in-out infinite; }
+.shiba.is-think .s-ear-r { animation: s-twitch 2.6s ease-in-out infinite; }
+.shiba.is-read .s-head { transform: translateY(1.5px); }
+.shiba.is-confused .s-head { transform: rotate(-8deg); }
+.shiba.is-confused .s-ear-l { transform: rotate(-26deg); }
+@keyframes s-wag { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(9deg); } }
+@keyframes s-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.12); } }
+@keyframes s-tilt { 0%, 100% { transform: rotate(2deg); } 50% { transform: rotate(8deg); } }
+@keyframes s-twitch { 0%, 76%, 100% { transform: rotate(0); } 82% { transform: rotate(9deg); } 88% { transform: rotate(-3deg); } }
+@keyframes s-wave { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(14deg); } }
+@keyframes s-flip { 0%, 30% { transform: scaleX(1); opacity: 1; } 65% { transform: scaleX(-1); opacity: 1; } 66%, 100% { transform: scaleX(-1); opacity: 0; } }
+@keyframes s-dot { 0%, 70%, 100% { opacity: .3; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-3px); } }
+@keyframes s-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes s-twinkle { 0%, 100% { transform: scale(.6); opacity: .45; } 50% { transform: scale(1.1); opacity: 1; } }
+@keyframes s-hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-3px); } }
+
+/* ---------- 讀取／思考的動畫小元件（app.js 的 paws()、dots()、stepperHtml()） ---------- */
+/* 腳印轉圈：8 個腳印依序亮起，像柴犬繞圈走。顏色跟著文字（currentColor） */
+.paws { width: 1.2em; height: 1.2em; flex: none; fill: currentColor; stroke: none; overflow: visible; vertical-align: -.25em; }
+.paws .pw { opacity: .2; animation: paw-step 1.6s linear infinite; }
+@keyframes paw-step { 0% { opacity: 1; } 45%, 100% { opacity: .2; } }
+.btn .paws { width: 1.4em; height: 1.4em; }
+/* 大的：腳印圍著柴犬轉 */
+.loader { position: relative; flex: none; width: 108px; height: 108px; display: grid; place-items: center; }
+.loader .paws { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--rule); }
+/* 依序跳動的三個點 */
+.dots { display: inline-flex; gap: .2em; margin-left: .3em; vertical-align: middle; }
+.dots i { width: .3em; height: .3em; border-radius: 50%; background: currentColor; animation: dot-hop 1.2s ease-in-out infinite; }
+@keyframes dot-hop { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-.3em); opacity: 1; } }
+/* 進度條：知道進度時用 --p（0～1），不知道時來回滑動 */
+.bar { height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--rule) 14%, var(--line)); }
+.bar i { display: block; height: 100%; border-radius: inherit; background: var(--rule); transform-origin: left; transform: scaleX(var(--p, 0)); }
+.bar.indeterminate i { width: 40%; transform: none; animation: bar-slide 1.4s ease-in-out infinite; }
+@keyframes bar-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+/* 進度步驟：做完的打勾、進行中的轉圈、還沒到的用淡色字（不用透明度，對比才夠） */
+.stepper { list-style: none; margin: 0; padding: 0; display: grid; gap: .1rem; }
+.st { position: relative; display: grid; grid-template-columns: 2rem 1fr; gap: .75rem; padding: .3rem 0; }
+.st:not(:last-child)::after { /* 步驟之間的連接線 */
+  content: ""; position: absolute; left: calc(1rem - 1px); top: 2.45rem; bottom: -.25rem; width: 2px; border-radius: 1px;
+  background: var(--line);
+}
+.st.done:not(:last-child)::after { background: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+.st-icon {
+  width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center;
+  font-size: .9rem; font-weight: 800; color: var(--muted); background: var(--panel); border: 2px solid var(--line);
+}
+.st.done .st-icon { background: var(--ok); border-color: var(--ok); color: var(--panel); }
+.st.active .st-icon { color: var(--rule); border-color: transparent; background: color-mix(in srgb, var(--rule) 14%, var(--panel)); }
+.st.active .st-icon .paws { width: 1.75rem; height: 1.75rem; }
+.st.error .st-icon { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+.st-text { min-width: 0; }
+/* 做完的步驟：細節（共 2 頁、38 個段落）接在名稱後面，同一行就好 */
+.st.done .st-text { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .5rem; }
+.st-name { font-weight: 700; line-height: 2rem; }
+.st.todo .st-name { color: var(--muted); font-weight: 600; }
+.st.error .st-name { color: var(--danger); }
+.st-detail { color: var(--muted); font-size: .85rem; line-height: 1.45; overflow-wrap: anywhere; }
+.st.active .st-detail { color: var(--soft-text); font-variant-numeric: tabular-nums; }
+.st .bar { margin-top: .45rem; }
 
 .view { max-width: 680px; margin: 0 auto; min-height: 100vh; min-height: 100dvh; }
 
@@ -138,6 +285,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   border-radius: var(--radius);
   padding: 1rem;
   margin: .75rem;
+  box-shadow: var(--card-shadow); /* 像紙卡疊在桌上 */
 }
 .btn {
   appearance: none;
@@ -153,9 +301,30 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
   text-decoration: none;
 }
-.btn:active:not(:disabled), .chip:active, .game-card:active, .ref-chip:active, .wrong-btn:active:not(:disabled) { transform: scale(.97); }
+/* 立體按鈕：底下有一道「厚度」，按下時往下沉 2px、放開時回彈。次要的透明按鈕維持扁平 */
+.btn, .chip, .game-card, .theme-btn, .wrong-btn { --edge: var(--edge-neutral); box-shadow: 0 3px 0 var(--edge); }
+.chip, .theme-btn { box-shadow: 0 2px 0 var(--edge); }
+.btn.primary, .step-nav .next { --edge: color-mix(in srgb, var(--rule) 60%, #000); }
+.btn.danger { --edge: color-mix(in srgb, var(--danger) 60%, #000); }
+.btn.house { --edge: color-mix(in srgb, var(--house) 60%, #000); }
+.wrong-btn { --edge: color-mix(in srgb, var(--danger) 45%, transparent); }
+.btn.ghost, .btn.danger-ghost, .btn:disabled, .wrong-btn:disabled { box-shadow: none; }
+.btn:active:not(:disabled), .chip:active, .game-card:active, .theme-btn:active, .wrong-btn:active:not(:disabled) {
+  transform: translateY(2px); box-shadow: 0 1px 0 var(--edge);
+  transition-duration: 70ms; transition-timing-function: ease-out;
+}
+.btn.ghost:active:not(:disabled), .btn.danger-ghost:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+.hold-btn { --edge: color-mix(in srgb, var(--rule) 58%, #000); box-shadow: 0 4px 0 var(--edge); }
+/* 按住說話時一直保持「按下去」的樣子 */
+.hold-btn:active, .hold-btn.listening {
+  transform: translateY(3px); box-shadow: 0 1px 0 var(--edge);
+  transition-duration: 70ms; transition-timing-function: ease-out;
+}
+.hold-btn.listening { --edge: color-mix(in srgb, var(--danger) 58%, #000); }
+/* 遊戲卡片：厚度＋落在桌上的陰影，按下去時陰影跟著收起來 */
+.game-card { box-shadow: 0 3px 0 var(--edge), 0 12px 24px -16px var(--shadow); }
+.ref-chip:active { transform: scale(.97); }
 .cite:active { transform: scale(.92); }
-.hold-btn:active { transform: scale(.98); }
 .tabbar button:active, .turn-pill:active { color: var(--text); }
 .seg:active, .faq-item summary:active { background: var(--press); }
 .btn:disabled { opacity: .45; cursor: default; }
@@ -205,7 +374,6 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
   background: var(--panel); border: 1px solid var(--line); border-radius: 999px; cursor: pointer;
 }
 .theme-btn svg { width: 20px; height: 20px; }
-.theme-btn:active { transform: scale(.97); }
 .home-head h1 { font-size: 2rem; letter-spacing: .02em; }
 .brand { display: flex; align-items: center; gap: .65rem; line-height: 1.1; }
 .brand-mark { flex: none; width: 52px; height: 52px; }
@@ -221,7 +389,11 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
 .game-card > span:first-child { min-width: 0; overflow-wrap: anywhere; } /* 很長的遊戲名稱換行，不把狀態擠出去 */
 .game-card strong { font-size: 1.2rem; display: block; }
 .game-card .meta { color: var(--muted); font-size: .85rem; }
-.state { font-size: .85rem; font-weight: 700; white-space: nowrap; }
+.state { font-size: .85rem; font-weight: 700; white-space: nowrap; display: inline-flex; align-items: center; gap: .35rem; }
+.state .paws { width: 1.5em; height: 1.5em; }
+/* 還沒有遊戲：柴犬舉手打招呼 */
+.home-empty { display: grid; justify-items: center; text-align: center; padding: 1.25rem 1rem .5rem; }
+.home-empty .big { margin: .5rem 0 0; }
 .state.ready { color: var(--ok); }
 .state.indexing { color: var(--mid); }
 .state.error { color: var(--danger); }
@@ -249,7 +421,20 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
   margin: .75rem; padding: .75rem 1rem; border-radius: 12px;
   background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-text); font-size: .95rem;
 }
-.status-banner.error { background: var(--err-bg); border-color: var(--err-line); color: var(--err-text); }
+/* 讀取中（精簡版進度）：腳印轉圈＋第幾步＋整體進度條 */
+.status-banner.progress { background: var(--panel); border-color: var(--line); color: var(--text); box-shadow: var(--card-shadow); }
+.sb-row { display: flex; align-items: center; gap: .65rem; }
+.sb-row .paws { width: 2rem; height: 2rem; color: var(--rule); }
+.sb-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sb-text > b, .sb-text > span { display: block; }
+.status-banner.progress .bar { margin-top: .6rem; }
+/* 讀取失敗：困惑的柴犬＋原因＋再試一次 */
+.status-banner.error {
+  background: var(--err-bg); border-color: var(--err-line); color: var(--err-text);
+  display: grid; grid-template-columns: auto 1fr; gap: .75rem; align-items: center;
+}
+.status-banner.error .sb-text > span { margin: .15rem 0 .55rem; }
+.status-banner.error .btn { min-height: 44px; }
 
 .tab { padding-bottom: calc(var(--composer-h) + 84px); }
 
@@ -263,10 +448,16 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
 }
 .tabbar button {
   appearance: none; background: none; border: none; color: var(--muted); font: inherit; font-size: .8rem;
-  display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .5rem 0 .45rem; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: .1rem; padding: .3rem 0 .3rem; cursor: pointer;
 }
-.tabbar button.active { color: var(--text); }
-.tabbar button.active svg { color: var(--rule); }
+/* 圖示外面留一圈，目前所在的分頁加上膠囊底色、圖示變實心 */
+.tabbar svg { box-sizing: content-box; padding: 3px 16px; border-radius: 999px; transition: background-color 160ms ease-out; }
+.tabbar button.active { color: var(--text); font-weight: 700; }
+.tabbar button.active svg {
+  color: var(--rule);
+  background: color-mix(in srgb, var(--rule) 15%, transparent);
+  fill: color-mix(in srgb, var(--rule) 28%, transparent);
+}
 
 /* ---------- 提問列 ---------- */
 .composer {
@@ -307,28 +498,99 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
 
 /* ---------- 對話串 ---------- */
 .thread { padding: .25rem .75rem; display: flex; flex-direction: column; gap: .9rem; }
-.empty-thread { padding: 2.5rem .5rem; text-align: center; }
+.empty-thread { padding: 1.5rem .5rem 2rem; text-align: center; }
+.mascot { display: flex; justify-content: center; margin-bottom: .5rem; } /* 還沒提問：柴犬坐著掛哨子 */
 .q-bubble {
   align-self: flex-end; max-width: 85%;
   background: var(--panel-2); border: 1px solid var(--line);
   border-radius: 16px 16px 4px 16px; padding: .6rem .9rem; font-size: 1rem;
 }
+/* 判定卡：像一張遊戲卡。頂端色帶跟著信心變色、內框、右上角的哨子是「花色」 */
 .answer {
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 1rem; position: relative;
+  --band: var(--line);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 18px;
+  padding: 1.25rem 1rem 1rem; position: relative; overflow: hidden;
+  box-shadow: var(--card-shadow);
+}
+.answer::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px;
+  background-color: var(--band); transition: background-color 300ms ease-out;
+}
+.answer::after {
+  content: ""; position: absolute; inset: 10px 5px 5px; pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); border-radius: 13px;
 }
 .answer.latest { border-color: var(--line-strong); }
-.trail { color: var(--muted); font-size: .82rem; margin-bottom: .4rem; }
-.trail .spin {
-  display: inline-block; width: .8em; height: .8em; border: 2px solid var(--muted); border-top-color: transparent;
-  border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -1px; margin-right: .3rem;
+.answer.conf-high { --band: var(--ok); }
+.answer.conf-mid { --band: var(--mid); }
+.answer.conf-low { --band: var(--low); }
+.answer.has-error { --band: var(--danger); }
+.card-head { display: flex; align-items: flex-start; gap: .5rem; }
+.card-head > :first-child { flex: 1; min-width: 0; }
+.suit { flex: none; width: 20px; height: 20px; margin-top: .1rem; color: var(--muted); opacity: .6; }
+
+/* 思考過程：只列真的發生的步驟，進行中的有腳印轉圈和點點 */
+.think-head { display: flex; align-items: center; gap: .5rem; font-weight: 800; }
+.think-head .shiba { margin: -.4rem 0 -.3rem -.35rem; }
+.think-steps { list-style: none; margin: .35rem 0 .1rem; padding: 0; display: grid; gap: .3rem; font-size: .9rem; color: var(--soft-text); }
+.think-steps li { display: grid; grid-template-columns: 1.35rem 1fr; gap: .5rem; align-items: start; }
+.think-steps .ic {
+  width: 1.35rem; height: 1.35rem; margin-top: .12rem; border-radius: 50%;
+  display: grid; place-items: center; font-size: .75rem; font-weight: 900;
 }
-@keyframes spin { to { transform: rotate(360deg); } }
+.think-steps .done .ic { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.think-steps .warn .ic { color: var(--house); background: color-mix(in srgb, var(--house) 15%, transparent); }
+.think-steps .stop .ic { color: var(--danger); background: color-mix(in srgb, var(--danger) 15%, transparent); }
+.think-steps .active { color: var(--text); font-weight: 700; }
+.think-steps .active .ic { color: var(--rule); }
+.think-steps .active .ic .paws { width: 1.35rem; height: 1.35rem; }
+.think-steps .hits { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; overflow-wrap: anywhere; }
+/* 開始出現答案後收合成一行，點開可以看 AI 查了什麼 */
+.think-log { color: var(--muted); font-size: .85rem; margin-bottom: .2rem; }
+.think-log summary {
+  list-style: none; cursor: pointer; width: fit-content; max-width: 100%;
+  display: flex; align-items: center; gap: .35rem; min-height: 44px; margin: -.65rem 0 -.45rem; padding-right: .4rem;
+  font-weight: 700; border-radius: 8px;
+}
+.think-log summary::-webkit-details-marker { display: none; }
+.think-log summary::before { content: "▸"; flex: none; transition: transform 160ms ease-out; }
+.think-log[open] summary::before { transform: rotate(90deg); }
+.think-log summary:active { background: var(--press); }
+.think-log .think-steps { margin: .5rem 0 .5rem; font-size: .85rem; }
+
 .verdict { font-size: 1.5rem; font-weight: 800; line-height: 1.35; margin: .1rem 0 .4rem; }
 .conf { font-size: .85rem; font-weight: 800; padding: .15rem .55rem; border-radius: 8px; display: inline-block; margin-bottom: .5rem; }
 .conf.high { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
 .conf.mid { background: color-mix(in srgb, var(--mid) 15%, transparent); color: var(--mid); }
-.conf.low { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
+/* 低信心不是錯誤，用灰橘，不用紅色 */
+.conf.low { background: color-mix(in srgb, var(--low) 15%, transparent); color: var(--low); }
+.conf-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .3rem; }
+.conf-row .conf { margin-bottom: 0; }
+/* 判定印章：判定寫完時蓋上去，從大縮到剛好、稍微旋轉，顏色跟著信心 */
+.stamp {
+  --sc: var(--muted);
+  flex: none; display: grid; place-items: center; width: 3.7rem; height: 3.7rem; margin: -.35rem .15rem -.6rem 0;
+  border: 4px double var(--sc); border-radius: 50%; color: var(--sc);
+  font-size: .9rem; font-weight: 900; letter-spacing: .15em; text-indent: .15em;
+  transform: rotate(-14deg); opacity: .85;
+  animation: stamp-in 450ms cubic-bezier(.2, .9, .3, 1.15) both;
+}
+.stamp.high { --sc: var(--ok); }
+.stamp.mid { --sc: var(--mid); }
+.stamp.low { --sc: var(--low); }
+@keyframes stamp-in {
+  0% { transform: rotate(-14deg) scale(2.2); opacity: 0; }
+  60% { transform: rotate(-14deg) scale(.92); opacity: .95; }
+  100% { transform: rotate(-14deg) scale(1); opacity: .85; }
+}
+/* 回答出錯：困惑的柴犬＋原因＋再試一次 */
+.answer-error {
+  display: grid; grid-template-columns: auto 1fr; gap: .75rem; align-items: center;
+  margin-top: .4rem; padding: .75rem; border-radius: 12px;
+  background: var(--err-bg); border: 1px solid var(--err-line);
+}
+.answer-error .error { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.answer-error .btn { min-height: 44px; }
 .sec { margin-top: .6rem; }
 .sec-label { color: var(--muted); font-size: .8rem; font-weight: 700; letter-spacing: .05em; }
 .sec-body { font-size: 1.02rem; }
@@ -349,8 +611,9 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
 .listen-btn { display: block; margin-top: .35rem; min-height: 40px; color: var(--audio); border-color: color-mix(in srgb, var(--audio) 40%, transparent); }
 .source.flash { animation: flash 1.2s ease; }
 @keyframes flash { 0% { background: color-mix(in srgb, var(--rule) 25%, transparent); } 100% { background: transparent; } }
-.answer-actions { display: flex; gap: .5rem; margin-top: .9rem; }
-.answer-actions .btn { flex: 1; min-height: 48px; }
+/* 按鈕依字數分寬度，「OK，照這樣玩」才不會在 390px 寬的手機上斷成兩行 */
+.answer-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .9rem; }
+.answer-actions .btn { flex: 1 1 auto; min-height: 48px; padding-inline: .6rem; white-space: nowrap; }
 .answer-actions .say { flex: 0 0 52px; padding: 0; }
 .answer .confirmed { color: var(--ok); font-weight: 700; font-size: .9rem; margin-top: .6rem; }
 .answer .error { color: var(--err-text); }
@@ -358,8 +621,9 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
 .save-house { margin-top: .7rem; }
 
 /* ---------- 教學 ---------- */
-.teach-summary { margin: .75rem; }
+.teach-summary { margin: .75rem; display: flow-root; }
 .teach-summary .meta { color: var(--muted); font-size: .9rem; }
+.teach-summary .shiba { float: right; margin: -.5rem -.4rem .1rem .5rem; } /* 教學做好了：柴犬開心地笑 */
 
 .house-notice {
   margin: .75rem; padding: .75rem .9rem; border-radius: var(--radius);
@@ -419,7 +683,21 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
   text-decoration: underline dotted color-mix(in srgb, var(--tc, currentColor) 55%, transparent);
   text-underline-offset: 2px;
 }
-.step-card { margin: .75rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem; }
+.step-card { margin: .75rem; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem; box-shadow: var(--card-shadow); }
+/* 空白與錯誤畫面：柴犬＋標題＋說明＋按鈕 */
+.state-panel { display: grid; grid-template-columns: auto 1fr; gap: .9rem; align-items: center; }
+.state-text { min-width: 0; }
+.state-text .big { margin-top: 0; }
+.state-text .error { color: var(--err-text); overflow-wrap: anywhere; }
+.state-text .btn { margin-top: .5rem; }
+/* 讀取規則書、產生教學時的完整進度：腳印圍著柴犬轉圈（放在標題旁邊）＋步驟清單 */
+.loading-top { display: flex; align-items: center; gap: .9rem; margin-bottom: .5rem; }
+.loading-top > div { min-width: 0; }
+/* 窄欄裡只在空白和標點處換行，「準備」「裁判」不會被拆開；真的放不下才隨處斷 */
+.loading-title, .loading-sub { word-break: keep-all; overflow-wrap: anywhere; }
+.loading-title { font-size: 1.15rem; margin: 0 0 .15rem; }
+.loading-sub { margin: 0; }
+.loading-hint { margin: .5rem 0 0; }
 .step-progress { display: flex; gap: .35rem; margin-bottom: .8rem; }
 .step-progress span { flex: 1; height: 6px; border-radius: 3px; background: var(--line); }
 .step-progress span.done { background: var(--rule); }
@@ -586,7 +864,7 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
 @media (hover: hover) and (pointer: fine) {
   .btn:hover:not(:disabled), .chip:hover, .game-card:hover { border-color: var(--hover-line); }
   .btn.primary:hover:not(:disabled), .hold-btn:hover, .step-nav .next:hover { background: var(--accent-hover); }
-  .icon-btn:hover, .seg:hover, .faq-item summary:hover { background: var(--press); }
+  .icon-btn:hover, .seg:hover, .faq-item summary:hover, .think-log summary:hover { background: var(--press); }
   .tabbar button:hover, .turn-pill:hover { color: var(--text); }
   .ref-chip:hover, .cite:hover { filter: brightness(var(--hover-bright)); }
 }
@@ -597,6 +875,9 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid var(--rule); ou
     animation-duration: .01ms !important; animation-iteration-count: 1 !important;
     transition-duration: .01ms !important; scroll-behavior: auto !important;
   }
+  /* 停住的腳印圈全部半亮；不知道進度的進度條改成一整條淡色，不要看起來像停在 40% */
+  .paws .pw { animation: none; opacity: .65; }
+  .bar.indeterminate i { width: 100%; opacity: .45; animation: none; }
 }
 
 @media (min-width: 700px) {

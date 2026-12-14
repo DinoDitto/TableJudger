@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
+import threading
 import time
 import uuid
 from collections import OrderedDict
@@ -29,10 +29,21 @@ log = logging.getLogger("tablejudger")
 MAX_UPLOAD_BYTES = 80 * 1024 * 1024
 
 
+def _preload_embedder() -> None:
+    t0 = time.perf_counter()
+    model = Embedder.get()
+    if model is not None:
+        log.info("Embedding model ready on %s (%.1fs)", model.device, time.perf_counter() - t0)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     config.GAMES_DIR.mkdir(parents=True, exist_ok=True)
     jobs.start()
+    if config.USE_EMBEDDINGS:
+        # 向量模型連同 PyTorch 只用 CPU 時要載入半分鐘左右；一啟動就在背景先載，第一個問題才不用等。
+        # 載入中有人查詢，會在 Embedder 的鎖上等它載完，不會重複載入。
+        threading.Thread(target=_preload_embedder, name="embed-preload", daemon=True).start()
     yield
 
 
@@ -72,11 +83,17 @@ def index():
 @app.get("/api/health")
 def health():
     return {
+<<<<<<< HEAD
         "provider": llm.active_provider(),
         "model": llm.active_model(),
         "api_key_env": bool(
             os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN") or os.getenv("GEMINI_API_KEY")
         ),
+=======
+        "provider": config.PROVIDER,
+        "model": config.MODEL,
+        "api_key_env": config.API_KEY_SET,
+>>>>>>> origin/main
         "embedding": Embedder.status(),
     }
 
@@ -140,7 +157,7 @@ async def _save_uploads(game_id: str, files: list[UploadFile], need_rulebook: bo
 
 
 def _reindex(game_id: str) -> dict:
-    store.update_game(game_id, status="indexing", status_detail="排隊中…")
+    store.update_game(game_id, status="indexing", status_detail="排隊中…", status_stage="queue", status_progress=None)
     jobs.enqueue("index", game_id)
     return store.get_game(game_id)
 
