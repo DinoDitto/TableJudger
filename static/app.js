@@ -1512,15 +1512,24 @@ async function openTranscript(media, at = 0) {
     <div class="close-row"><button class="btn block" data-close>關閉</button></div>`);
   const audio = $("#tr-audio", sheet);
   const segs = $$(".seg", sheet);
-  // 出處的時間取整數秒（audio:j:151 代表 151.0–151.9 秒開始的那句），初次定位時放寬 1 秒
-  const mark = (t, slack = 0.05) => {
-    let cur = null;
-    for (const el of segs) if (+el.dataset.t < t + slack) cur = el;
+  const highlight = (cur) => {
     segs.forEach((el) => el.classList.toggle("active", el === cur));
     return cur;
   };
+  // 播放中：高亮已經開始的最後一句（放寬 0.05 秒，跳轉後的播放位置可能差一點點）
+  const mark = (t) => {
+    let cur = null;
+    for (const el of segs) if (+el.dataset.t < t + 0.05) cur = el;
+    return highlight(cur);
+  };
+  // 出處的時間取整數秒（audio:j:151 指 151.0–151.9 秒之間開始的那句）。同一秒裡開始兩句時取前一句：
+  // 段落和時間標記很少剛好切在相隔不到 1 秒的兩句中間。那一秒沒有句子開始，就取那時正在講的那句。
+  // 打開後就等於點了那一句：從那句真正的開始時間播放（例如 306.5 秒，不是 306 秒）；
+  // 只跳到整數秒的話，錄音會從前一句的尾巴播起，載入後的 timeupdate 也會把高亮拉回前一句。
+  const cited = segs.find((el) => Math.floor(+el.dataset.t) === at);
+  const first = cited ? highlight(cited) : mark(at);
   // 錄音的長度資訊還沒載入前就點句子，要等載入後再跳過去（不能被初始位置蓋掉）
-  let seekTo = at;
+  let seekTo = first ? +first.dataset.t : at;
   const seek = (t) => {
     seekTo = t;
     if (audio.readyState >= 1) audio.currentTime = t;
@@ -1535,7 +1544,7 @@ async function openTranscript(media, at = 0) {
   );
   audio.ontimeupdate = () => mark(audio.currentTime);
   audio.onloadedmetadata = () => (audio.currentTime = seekTo);
-  mark(at, 1)?.scrollIntoView({ block: "center" });
+  first?.scrollIntoView({ block: "center" });
 }
 
 function renderMedia() {
