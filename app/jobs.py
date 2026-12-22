@@ -9,11 +9,12 @@ import hashlib
 import logging
 import queue
 import threading
+import time
 from pathlib import Path
 
 import pymupdf
 
-from . import llm, store
+from . import config, llm, store
 
 PROVIDER_NAME = {"gemini": "Gemini", "claude": "Claude"}[llm.PROVIDER]
 from .ingest import IngestError, ingest_pdf, render_page_image
@@ -35,47 +36,83 @@ def _throttled(fn, step: float = 0.05):
     return call
 
 
-_jobs: "queue.Queue[tuple[str, str]]" = queue.Queue()
+# caller 帶著玩家自備的金鑰，只放在記憶體；重啟後就沒了，要請玩家按重試
+_jobs: "queue.Queue[tuple[str, str, llm.Caller]]" = queue.Queue()
 _pending: set[tuple[str, str]] = set()
 _pending_lock = threading.Lock()
 
 
-def enqueue(kind: str, game_id: str) -> None:
+def is_full() -> bool:
+    return config.PUBLIC and _jobs.qsize() >= config.PUBLIC_MAX_JOBS
+
+
+def enqueue(kind: str, game_id: str, caller: llm.Caller = llm.LOCAL) -> None:
     key = (kind, game_id)
     with _pending_lock:
         if key in _pending:
             return
         _pending.add(key)
-    _jobs.put(key)
+    _jobs.put((kind, game_id, caller))
 
 
 def _worker() -> None:
     while True:
-        kind, game_id = _jobs.get()
+        kind, game_id, caller = _jobs.get()
         with _pending_lock:
             _pending.discard((kind, game_id))
         try:
             if kind == "index":
-                run_index(game_id)
+                run_index(game_id, caller)
             elif kind == "tutorial":
-                run_tutorial(game_id)
+                run_tutorial(game_id, caller)
         except KeyError:
             pass  # 遊戲已被刪除
         except Exception:  # noqa: BLE001
             log.exception("job %s %s crashed", kind, game_id)
+        finally:
+            del caller  # 等下一件工作的時候不要一直留著金鑰
+
+
+def _purge_loop() -> None:
+    while True:
+        try:
+            for game_id in store.purge_expired(config.PUBLIC_KEEP_DAYS * 86400):
+                drop_index(game_id)
+                log.info("Expired game %s removed", game_id)
+        except Exception:  # noqa: BLE001
+            log.exception("purge failed")
+        time.sleep(3600)
+
+
+RESTARTED = "伺服器剛才重新啟動，工作中斷了，請再試一次。"
+
+
+def _internal_error(e: Exception) -> str:
+    """公開模式不把程式內部的錯誤細節給玩家看（完整內容在 log）。"""
+    return "處理時發生錯誤，請再試一次。" if config.PUBLIC else f"{type(e).__name__}: {e}"
 
 
 def start() -> None:
     threading.Thread(target=_worker, name="tj-jobs", daemon=True).start()
+    if config.PUBLIC:
+        threading.Thread(target=_purge_loop, name="tj-purge", daemon=True).start()
     # 伺服器重啟時，把上次中斷的工作接著做完
     for g in store.list_games():
+        if config.PUBLIC:  # 金鑰沒有存檔，沒辦法替玩家接著做
+            if g["status"] == "indexing":
+                store.update_game(
+                    g["id"], status="error", status_detail="", status_stage=None, status_progress=None, error=RESTARTED
+                )
+            elif store.get_tutorial(g["id"]).get("status") == "generating":
+                store.set_tutorial(g["id"], status="error", error=RESTARTED)
+            continue
         if g["status"] == "indexing":
             enqueue("index", g["id"])
         elif store.get_tutorial(g["id"]).get("status") == "generating":
             enqueue("tutorial", g["id"])
 
 
-def run_index(game_id: str) -> None:
+def run_index(game_id: str, caller: llm.Caller = llm.LOCAL) -> None:
     meta = store.get_game(game_id)
     gdir = store.game_dir(game_id)
 
@@ -101,7 +138,7 @@ def run_index(game_id: str) -> None:
         total = page_counts[pdf_path]
         status(f"用 {PROVIDER_NAME} 辨識圖片文字：{pdf_path.name} 第 {page_no}/{total} 頁", "ocr", (page_no - 1) / total)
         try:
-            text = llm.ocr_page(render_page_image(pdf_path, page_no), pdf_path.stem, page_no)
+            text = llm.ocr_page(render_page_image(pdf_path, page_no), pdf_path.stem, page_no, caller)
         except llm.TurnError as e:
             raise IngestError(f"{pdf_path.name} 第 {page_no} 頁是圖片，需要 {PROVIDER_NAME} 辨識文字，但失敗了：{e}") from e
         cache.parent.mkdir(exist_ok=True)
@@ -165,7 +202,7 @@ def run_index(game_id: str) -> None:
         )
         # 規則書變了，教學也要重做
         store.set_tutorial(game_id, status="generating", error=None)
-        enqueue("tutorial", game_id)
+        enqueue("tutorial", game_id, caller)
     except IngestError as e:
         store.update_game(game_id, status="error", status_detail="", status_stage=None, status_progress=None, error=str(e))
     except Exception as e:  # noqa: BLE001
@@ -176,18 +213,18 @@ def run_index(game_id: str) -> None:
             status_detail="",
             status_stage=None,
             status_progress=None,
-            error=f"{type(e).__name__}: {e}",
+            error=_internal_error(e),
         )
 
 
-def run_tutorial(game_id: str) -> None:
+def run_tutorial(game_id: str, caller: llm.Caller = llm.LOCAL) -> None:
     game = store.get_game(game_id)
     store.set_tutorial(game_id, status="generating", error=None)
     try:
-        data = llm.generate_tutorial(game)
+        data = llm.generate_tutorial(game, caller)
         store.set_tutorial(game_id, status="ready", data=data, error=None)
     except llm.TurnError as e:
         store.set_tutorial(game_id, status="error", error=str(e))
     except Exception as e:  # noqa: BLE001
         log.exception("tutorial failed")
-        store.set_tutorial(game_id, status="error", error=f"{type(e).__name__}: {e}")
+        store.set_tutorial(game_id, status="error", error=_internal_error(e))

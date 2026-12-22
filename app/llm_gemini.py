@@ -28,7 +28,9 @@ from google.genai import types
 
 from . import config, prompts, store
 from .llm_common import (
+    LOCAL,
     NO_HITS,
+    Caller,
     Session,
     TurnError,
     chunk_source,
@@ -46,8 +48,20 @@ log = logging.getLogger(__name__)
 _client: genai.Client | None = None
 
 
-def client() -> genai.Client:
+def _keyed_client(key: str) -> genai.Client:
+    return genai.Client(
+        api_key=key,
+        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=3), timeout=180_000),
+    )
+
+
+def client(caller: Caller = LOCAL) -> genai.Client:
+    """呼叫端要把回傳值留在變數裡直到用完：Client 被回收時會關掉連線。"""
     global _client
+    if caller.key:
+        return _keyed_client(caller.key)  # 每次新建、用完就丟，不留別人的金鑰
+    if config.PUBLIC:
+        raise TurnError("需要填入 Gemini 金鑰。")  # 公開模式絕不默默改用伺服器自己的金鑰
     if _client is None:
         # 金鑰從環境變數 GEMINI_API_KEY（或 GOOGLE_API_KEY）讀取，config.py 已載入 .env。
         # 免費額度很容易碰到 429，讓 SDK 自動重試幾次。
@@ -89,7 +103,30 @@ def judge_system(game: dict) -> str:
     )
 
 
-def _friendly_api_error(e: Exception) -> str:
+def _public_api_error(e: Exception, caller: Caller) -> str:
+    """公開模式的說法：不叫玩家去改 .env，也不把 API 的原始訊息給試用的人看。"""
+    if isinstance(e, genai_errors.APIError):
+        code = e.code or 0
+        msg = (e.message or "").lower()
+        if caller.trial:
+            return "試用服務暫時有問題，請稍後再試，或填入自己的 Gemini 金鑰。"
+        if "api key" in msg or "api_key" in msg:
+            return "你的 Gemini 金鑰無效，請重新複製一次。"
+        if code in (401, 403, 404) or (code == 429 and "limit: 0" in msg):
+            return f"你的 Gemini 金鑰不能使用 {config.MODEL} 這個模型。"
+        if code == 402:
+            return "你的 Gemini 帳戶餘額用完了，請到 Google AI Studio 儲值。"
+        if code == 429:
+            return "你的 Gemini 金鑰額度用完或請求太多（免費金鑰有每分鐘、每天的上限），請稍後再試。"
+        return f"Gemini API 暫時有問題（{code}），請稍後再試。"
+    if isinstance(e, httpx2.HTTPError):
+        return "連不上 Gemini API，請稍後再試。"
+    return "發生錯誤，請再試一次。"
+
+
+def _friendly_api_error(e: Exception, caller: Caller = LOCAL) -> str:
+    if config.PUBLIC:
+        return _public_api_error(e, caller)
     if isinstance(e, genai_errors.APIError):
         code = e.code or 0
         msg = e.message or ""
@@ -97,6 +134,8 @@ def _friendly_api_error(e: Exception) -> str:
             return "Gemini API 金鑰無效。請確認 .env 的 GEMINI_API_KEY。"
         if code in (401, 403):
             return "這把 Gemini API 金鑰沒有使用這個模型的權限。"
+        if code == 402:
+            return "Gemini 帳戶餘額用完了，請到 Google AI Studio 儲值。"
         if code == 404:
             return f"找不到模型 {config.MODEL}。可以用 `uv run python -m app.cli models` 查你能用的模型，再改 .env 的 TJ_MODEL。"
         if code == 429:
@@ -286,18 +325,41 @@ def _keep(part: types.Part) -> bool:
     return bool(part.text or part.function_call or part.thought_signature)
 
 
-def _stream_once(system: str, contents: list, cites: CiteStream) -> Iterator[dict]:
+# 確定沒有產生任何內容就失敗：API 直接回錯誤，或根本沒連上
+_UNBILLED = (genai_errors.APIError, httpx2.ConnectError)
+
+
+def _metered(chunks: Iterator, caller: Caller) -> Iterator:
+    """讀完串流並記帳。中途斷掉、或沒拿到用量時不呼叫 end()，帳本就會照預扣金額計。"""
+    caller.begin()
+    usage = None
+    seen = False
+    try:
+        for chunk in chunks:
+            seen = True
+            usage = chunk.usage_metadata or usage
+            yield chunk
+    except _UNBILLED:
+        if not seen:
+            caller.end(None)
+        raise
+    if usage is not None:
+        caller.end(usage)
+
+
+def _stream_once(api: genai.Client, caller: Caller, system: str, contents: list, cites: CiteStream) -> Iterator[dict]:
     """送出一次請求，把串流轉成前端事件；generator 的回傳值是 _Reply。"""
     cfg = types.GenerateContentConfig(
         system_instruction=system,
         tools=[SEARCH_DECL],
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-        thinking_config=_thinking(config.EFFORT_JUDGE),
-        max_output_tokens=32768,
+        thinking_config=_thinking(config.TRIAL_EFFORT if caller.trial else config.EFFORT_JUDGE),
+        max_output_tokens=config.TRIAL_MAX_OUTPUT if caller.trial else 32768,
     )
     reply = _Reply()
     announced = False
-    for chunk in client().models.generate_content_stream(model=config.MODEL, contents=contents, config=cfg):
+    stream = api.models.generate_content_stream(model=config.MODEL, contents=contents, config=cfg)
+    for chunk in _metered(stream, caller):
         if chunk.prompt_feedback and chunk.prompt_feedback.block_reason:
             reply.blocked = _name(chunk.prompt_feedback.block_reason)
         reply.usage = chunk.usage_metadata or reply.usage
@@ -334,7 +396,7 @@ def _search_result(session: Session, hits: list[dict]) -> str:
     return "\n\n".join(f"[{_label_chunk(session, h)}] {chunk_title(h)}\n{h['text']}" for h in hits) or NO_HITS
 
 
-def judge_turn(session: Session, game: dict, question: str, match: dict | None = None) -> Iterator[dict]:
+def judge_turn(session: Session, game: dict, question: str, match: dict | None = None, caller: Caller = LOCAL) -> Iterator[dict]:
     """回答一個規則問題。產生的前端事件和 Claude 版相同：
     checkpoint / rollback / status / search / text / cite / done / error
     """
@@ -344,7 +406,7 @@ def judge_turn(session: Session, game: dict, question: str, match: dict | None =
         yield {"type": "error", "text": "這款遊戲的規則書還沒建立索引。"}
         return
 
-    house_rules = [r for r in store.list_house_rules(game["id"]) if r.get("enabled")]
+    house_rules = [r for r in store.list_house_rules(game["id"], store.side_owner(game, caller.visitor)) if r.get("enabled")]
     system = judge_system(game)
     start_len = len(session.messages)
     session.messages.append(
@@ -352,12 +414,13 @@ def judge_turn(session: Session, game: dict, question: str, match: dict | None =
     )
     finished = False
     try:
+        api = client(caller)
         reply = None
-        for _ in range(config.MAX_TOOL_ROUNDS):
-            for attempt in range(3):
+        for _ in range(config.TRIAL_MAX_ROUNDS if caller.trial else config.MAX_TOOL_ROUNDS):
+            for attempt in range(2 if caller.trial else 3):
                 yield {"type": "checkpoint"}
                 reply = yield from _stream_once(
-                    system, session.messages, CiteStream(lambda label, ctx: _lookup(session, label, ctx))
+                    api, caller, system, session.messages, CiteStream(lambda label, ctx: _lookup(session, label, ctx))
                 )
                 if reply.finish != "MALFORMED_FUNCTION_CALL":
                     break
@@ -405,7 +468,7 @@ def judge_turn(session: Session, game: dict, question: str, match: dict | None =
         yield {"type": "error", "text": str(e)}
     except _API_ERRORS as e:
         log.exception("Gemini API call failed")
-        yield {"type": "error", "text": _friendly_api_error(e)}
+        yield {"type": "error", "text": _friendly_api_error(e, caller)}
     finally:
         session.last_used = time.time()
         if not finished:
@@ -414,16 +477,17 @@ def judge_turn(session: Session, game: dict, question: str, match: dict | None =
 
 
 # ---------------------------------------------------------------- 5 分鐘教學
-def _generate(tag: str, what: str, system: str, parts: list, effort: str, **extra) -> str:
+def _generate(tag: str, what: str, system: str, parts: list, effort: str, caller: Caller, **extra) -> str:
     cfg = types.GenerateContentConfig(
         system_instruction=system, thinking_config=_thinking(effort), max_output_tokens=32768, **extra
     )
     try:
-        resp = client().models.generate_content(
+        api = client(caller)
+        resp = api.models.generate_content(
             model=config.MODEL, contents=[types.Content(role="user", parts=parts)], config=cfg
         )
     except _API_ERRORS as e:
-        raise TurnError(_friendly_api_error(e)) from e
+        raise TurnError(_friendly_api_error(e, caller)) from e
     cand = resp.candidates[0] if resp.candidates else None
     finish = _name(cand.finish_reason) if cand else ""
     blocked = _name(resp.prompt_feedback.block_reason) if resp.prompt_feedback else ""
@@ -434,13 +498,14 @@ def _generate(tag: str, what: str, system: str, parts: list, effort: str, **extr
     return _text_of(cand.content.parts if cand and cand.content else [])
 
 
-def generate_tutorial(game: dict) -> dict:
+def generate_tutorial(game: dict, caller: Caller = LOCAL) -> dict:
     raw = _generate(
         "tutorial",
         "教學生成",
         prompts.TUTORIAL_SYSTEM.format(game=game["name"]),
         [types.Part(text=t) for t in tutorial_texts(game)],
         config.EFFORT_TUTORIAL,
+        caller,
         response_mime_type="application/json",
         response_json_schema=prompts.TUTORIAL_SCHEMA,
     )
@@ -450,7 +515,7 @@ def generate_tutorial(game: dict) -> dict:
         raise TurnError("教學格式解析失敗，請再試一次。") from e
 
 
-def ocr_page(image_jpeg: bytes, label: str, page_no: int) -> str:
+def ocr_page(image_jpeg: bytes, label: str, page_no: int, caller: Caller = LOCAL) -> str:
     """用 Gemini 看圖，把沒有文字層的規則書頁面（掃描、拍照）轉成文字。"""
     return _generate(
         "ocr",
@@ -458,23 +523,26 @@ def ocr_page(image_jpeg: bytes, label: str, page_no: int) -> str:
         prompts.OCR_SYSTEM,
         [types.Part.from_bytes(data=image_jpeg, mime_type="image/jpeg"), types.Part(text=ocr_ask(label, page_no))],
         config.EFFORT_OCR,
+        caller,
         media_resolution=types.MediaResolution.MEDIA_RESOLUTION_HIGH,  # 規則書字小又密，用高解析度
     ).strip()
 
 
 # ---------------------------------------------------------------- 聽不懂
-def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
+def explain_stream(game: dict, step: dict, times: int = 1, caller: Caller = LOCAL) -> Iterator[dict]:
     cfg = types.GenerateContentConfig(
         system_instruction=prompts.EXPLAIN_SYSTEM.format(game=game["name"]),
         thinking_config=_thinking(config.EFFORT_EXPLAIN),
-        max_output_tokens=8192,
+        max_output_tokens=config.TRIAL_MAX_OUTPUT if caller.trial else 8192,
     )
     finish = blocked = ""
     usage = model = None
     try:
-        for chunk in client().models.generate_content_stream(
+        api = client(caller)
+        stream = api.models.generate_content_stream(
             model=config.MODEL, contents=explain_text(game, step, times), config=cfg
-        ):
+        )
+        for chunk in _metered(stream, caller):
             if chunk.prompt_feedback and chunk.prompt_feedback.block_reason:
                 blocked = _name(chunk.prompt_feedback.block_reason)
             usage = chunk.usage_metadata or usage
@@ -494,4 +562,4 @@ def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
         yield {"type": "error", "text": str(e)}
     except _API_ERRORS as e:
         log.exception("explain failed")
-        yield {"type": "error", "text": _friendly_api_error(e)}
+        yield {"type": "error", "text": _friendly_api_error(e, caller)}

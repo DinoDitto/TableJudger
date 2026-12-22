@@ -22,12 +22,44 @@ class TurnError(Exception):
 @dataclass
 class Session:
     game_id: str
+    owner: str = ""  # 公開模式：訪客＋金鑰的指紋，別人拿到 session_id 也接不上這段對話
     messages: list = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
     last_used: float = field(default_factory=time.time)
     # Gemini 用：出處編號（S1、H3…）對應到的段落，整段對話共用同一套編號
     refs: dict = field(default_factory=dict)  # 編號 → {source, title, text}
     ref_keys: dict = field(default_factory=dict)  # (source, 原文) → 編號，同一段永遠拿到同一個編號
+
+
+@dataclass(frozen=True)
+class Caller:
+    """這次呼叫是誰的、用誰的金鑰。一路用參數傳下去：串流會跨執行緒，放全域變數會拿錯人的金鑰。
+
+    key 空白 = 本機模式，用 .env 的金鑰。meter 有值 = 試用（usage.Reservation），每一輪都要記帳。
+    """
+
+    visitor: str = ""
+    key: str = field(default="", repr=False)  # 不出現在 log 或錯誤訊息
+    meter: object = field(default=None, repr=False)
+
+    @property
+    def trial(self) -> bool:
+        return self.meter is not None
+
+    def begin(self) -> None:
+        if self.meter:
+            self.meter.begin()
+
+    def end(self, usage) -> None:
+        if self.meter:
+            self.meter.end(usage)
+
+    def finish(self) -> None:
+        if self.meter:
+            self.meter.settle()
+
+
+LOCAL = Caller()
 
 
 # ---------------------------------------------------------------- 出處

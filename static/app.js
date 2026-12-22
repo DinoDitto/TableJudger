@@ -25,17 +25,57 @@ const state = {
   houseRules: [],
   health: null,
   timer: null,
+  access: { public: false }, // /api/access：是不是公開試用版、試用還剩幾次
 };
+
+/* ============================== 自備金鑰（公開試用版） ============================== */
+// 預設只留在這個分頁（關掉就沒了）；勾「記住」才存到這台裝置。只放在標頭送給自己的伺服器。
+const Key = {
+  NAME: "tj.geminiKey",
+  mem: "", // 瀏覽器不給存的時候（無痕模式等）至少這一頁能用
+  get() {
+    try {
+      return sessionStorage.getItem(this.NAME) || localStorage.getItem(this.NAME) || this.mem;
+    } catch {
+      return this.mem;
+    }
+  },
+  set(value, remember) {
+    this.clear();
+    this.mem = value;
+    try {
+      (remember ? localStorage : sessionStorage).setItem(this.NAME, value);
+    } catch {}
+  },
+  clear() {
+    this.mem = "";
+    try {
+      sessionStorage.removeItem(this.NAME);
+      localStorage.removeItem(this.NAME);
+    } catch {}
+  },
+};
+function withKey(opts = {}) {
+  const key = state.access.public && Key.get();
+  return key ? { ...opts, headers: { ...opts.headers, "X-Gemini-Key": key } } : opts;
+}
+/** 伺服器說要金鑰（沒填、試用用完）時，打開填金鑰的視窗。 */
+function checkKeyNeeded(res, msg) {
+  if (res.headers.get("X-TJ-Code") !== "key_required") return false;
+  openKeySheet(msg);
+  return true;
+}
 
 /* ============================== API ============================== */
 async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
+  const res = await fetch(path, withKey(opts));
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     try {
       const j = await res.json();
-      msg = j.detail || msg;
+      msg = typeof j.detail === "string" ? j.detail : msg;
     } catch {}
+    checkKeyNeeded(res, msg);
     throw new Error(msg);
   }
   const ct = res.headers.get("content-type") || "";
@@ -49,7 +89,7 @@ const jsonBody = (method, body) => ({
 
 /** POST 並讀取 Server-Sent Events 串流。 */
 async function sse(path, body, onEvent) {
-  const res = await fetch(path, jsonBody("POST", body));
+  const res = await fetch(path, withKey(jsonBody("POST", body)));
   if (!res.ok) {
     let msg = `${res.status}`;
     try {
@@ -57,6 +97,8 @@ async function sse(path, body, onEvent) {
     } catch {}
     const err = new Error(msg);
     err.status = res.status;
+    err.fromServer = true; // 伺服器有好好回答，不是連線問題
+    checkKeyNeeded(res, msg);
     throw err;
   }
   const reader = res.body.getReader();
@@ -434,9 +476,88 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
+/* ============================== 試用次數與金鑰 ============================== */
+async function refreshAccess() {
+  try {
+    state.access = await api("/api/access");
+  } catch {} // 問不到就沿用上次的
+  renderAccess();
+}
+
+function trialText() {
+  const t = state.access.trial;
+  if (Key.get()) return "使用自己的金鑰";
+  if (!t.enabled) return "試用暫停中";
+  return `試用剩 ${t.left}/${t.limit} 次`;
+}
+
+function renderAccess() {
+  const a = state.access;
+  document.body.classList.toggle("public", a.public);
+  if (!a.public) return;
+  $("#trial-pill").textContent = trialText();
+  $("#public-upload-note").textContent =
+    `${Key.get() ? "" : "上傳需要先填入你的 Gemini 金鑰。"}每人最多 ${a.max_games} 款，每次 ${a.max_mb}MB、每款 ${a.max_pages} 頁以內。` +
+    `規則書會送到 Google Gemini 處理，上傳的內容 ${a.keep_days} 天後自動刪除。`;
+  const el = $("#access-panel");
+  const own = !!Key.get();
+  el.hidden = false;
+  el.innerHTML = `<p class="big">${esc(trialText())}</p>
+    <p class="muted">${esc(
+      own
+        ? "提問和上傳規則書都用你的 Gemini 額度，不受試用次數限制。"
+        : a.trial.enabled
+          ? "用示範遊戲問裁判問題，或在教學按「聽不懂」，各算一次。填入自己的 Gemini 金鑰就不限次數，還能上傳規則書。"
+          : a.trial.message
+    )}</p>
+    <button class="btn" type="button" id="btn-key">${own ? "管理金鑰" : "填入我的金鑰"}</button>`;
+  $("#btn-key").onclick = () => openKeySheet();
+}
+$("#trial-pill").onclick = () => openKeySheet();
+
+function openKeySheet(reason = "") {
+  const own = !!Key.get();
+  const sheet = openSheet(`
+    <h2>使用自己的 Gemini 金鑰</h2>
+    ${reason ? `<p class="form-error" role="alert">${esc(reason)}</p>` : ""}
+    <p class="muted">到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a> 登入後可以免費建立金鑰，再貼到這裡。</p>
+    <form id="key-form">
+      <label class="field"><span>Gemini API 金鑰</span>
+        <input id="key-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required
+          placeholder="${own ? "已經有金鑰，貼上新的可以更換" : "貼上金鑰"}" /></label>
+      <label class="key-remember"><input type="checkbox" id="key-remember" />在這台裝置記住（共用電腦請不要勾）</label>
+      <ul class="key-notes">
+        <li>金鑰會經過這個網站的伺服器轉給 Google，伺服器不會存檔，也不會寫進紀錄。</li>
+        <li>免費金鑰每天能問的次數不多，而且 Google 可能會用你送出的內容改進產品。</li>
+        <li>不放心的話，可以另外建一把金鑰專門給這裡用，用完再到 AI Studio 刪掉。</li>
+      </ul>
+      <button class="btn primary block" type="submit">使用這把金鑰</button>
+    </form>
+    <div class="close-row">${own ? `<button class="btn danger-ghost block" type="button" id="key-clear">清除金鑰</button>` : ""}
+      <button class="btn ghost block" type="button" data-close>關閉</button></div>`);
+  $("#key-form", sheet).onsubmit = (e) => {
+    e.preventDefault();
+    const value = $("#key-input", sheet).value.trim();
+    if (!/^[\w.-]{20,256}$/.test(value)) return toast("這不像 Gemini API 金鑰，請重新複製一次");
+    Key.set(value, $("#key-remember", sheet).checked);
+    closeSheet();
+    renderAccess();
+    toast("已改用你的金鑰");
+  };
+  const clear = $("#key-clear", sheet);
+  if (clear)
+    clear.onclick = () => {
+      Key.clear();
+      closeSheet();
+      renderAccess();
+      toast("已清除金鑰");
+    };
+}
+
 /* ============================== 首頁 ============================== */
 async function showHome() {
   stopPoll();
+  document.body.classList.remove("demo-game");
   $("#view-game").hidden = true;
   $("#view-home").hidden = false;
   try {
@@ -444,6 +565,22 @@ async function showHome() {
   } catch (err) {
     toast("讀取遊戲清單失敗：" + err.message);
   }
+}
+
+/** 公開版上傳前先在瀏覽器檢查，不用等檔案傳到一半才被拒絕。回傳 false 就不要送出。 */
+function canUpload(form) {
+  const a = state.access;
+  if (!a.public) return true;
+  if (!Key.get()) {
+    openKeySheet("上傳自己的規則書需要填入你的 Gemini 金鑰。");
+    return false;
+  }
+  const size = [...new FormData(form).values()].reduce((n, v) => n + (v instanceof File ? v.size : 0), 0);
+  if (size > a.max_mb * 1024 * 1024) {
+    formError(form, `檔案總計不能超過 ${a.max_mb}MB`);
+    return false;
+  }
+  return true;
 }
 
 /** 表單轉 FormData，去掉沒選檔案的欄位（選填的錄音欄）。 */
@@ -461,7 +598,7 @@ async function refreshGames() {
     ? state.games
         .map(
           (g) => `<button class="game-card" data-id="${g.id}">
-            <span><strong>${esc(g.name)}</strong>
+            <span><strong>${esc(g.name)}</strong>${state.access.public && g.demo ? ` <span class="src-badge">示範</span>` : ""}
             <span class="meta">${g.files.length} 個檔案 · ${g.page_count || 0} 頁${g.media?.length ? ` · ${g.media.length} 段錄音` : ""}</span></span>
             <span class="state ${g.status}">${
               g.status === "indexing"
@@ -479,6 +616,7 @@ async function refreshGames() {
 $("#new-game").onsubmit = async (e) => {
   e.preventDefault();
   const form = e.target;
+  if (!canUpload(form)) return;
   const btn = $("button[type=submit]", form);
   btn.disabled = true;
   btn.innerHTML = `${paws()}上傳中…`;
@@ -528,6 +666,7 @@ async function openGame(id, tab) {
   }
   $("#view-home").hidden = true;
   $("#view-game").hidden = false;
+  document.body.classList.toggle("demo-game", state.game.can_edit === false);
   renderTurn();
   renderTts();
   setTab(tab);
@@ -868,10 +1007,11 @@ async function ask(question) {
       (ev) => onChatEvent(card, ev)
     );
   } catch (err) {
-    card.error = err.status === 409 ? err.message : `連線失敗：${err.message}`;
+    card.error = err.fromServer ? err.message : `連線失敗：${err.message}`;
   } finally {
     state.busy = false;
     card.done = true;
+    if (state.access.public) refreshAccess();
     renderCard(card);
     updateWrongLatest();
     if (nearBottom()) toBottom();
@@ -1367,7 +1507,7 @@ function renderTeach() {
     </div>
     ${faqPanel(t.data.faq)}
     ${correctionsPanel(t.data.corrections)}
-    <div class="panel row-between"><span class="muted">教學內容不對或規則書更新了？</span><button class="btn ghost" id="st-regen">重新產生</button></div>`;
+    <div class="panel row-between edit-only"><span class="muted">教學內容不對或規則書更新了？</span><button class="btn ghost" id="st-regen">重新產生</button></div>`;
 
   const go = (j) => {
     state.step = j;
@@ -1443,9 +1583,10 @@ async function explainStep(i) {
       if (box) box.innerHTML = explainBody(ex);
     });
   } catch (err) {
-    ex.text = `連線失敗：${err.message}`;
+    ex.text = err.fromServer ? err.message : `連線失敗：${err.message}`;
   }
   ex.done = true;
+  if (state.access.public) refreshAccess();
   if (state.tab === "teach" && state.step === i) {
     renderTeach();
     if (state.tts) Speech.speak(ex.text);
@@ -1645,7 +1786,7 @@ async function renderBook() {
       .map(
         (f) => `<div class="file-row"><span><strong>${esc(f.label)}</strong><br>
         <span class="muted">${esc(f.name)} · ${f.pages || "?"} 頁${f.ocr_pages ? ` · ${f.ocr_pages} 頁由 AI 辨識圖片` : ""}</span></span>
-        <button class="btn danger-ghost" data-rm="${esc(f.name)}">移除</button></div>`
+        <button class="btn danger-ghost edit-only" data-rm="${esc(f.name)}">移除</button></div>`
       )
       .join("") || `<p class="muted">沒有檔案</p>`;
   renderMedia();
@@ -1653,7 +1794,11 @@ async function renderBook() {
     (b) =>
       (b.onclick = async () => {
         if (!confirm(`移除 ${b.dataset.rm} 並重建索引？`)) return;
-        state.game = await api(`/api/games/${g.id}/files/${encodeURIComponent(b.dataset.rm)}`, { method: "DELETE" });
+        try {
+          state.game = await api(`/api/games/${g.id}/files/${encodeURIComponent(b.dataset.rm)}`, { method: "DELETE" });
+        } catch (err) {
+          return toast(err.message);
+        }
         renderBook();
         tick();
       })
@@ -1665,7 +1810,7 @@ async function renderBook() {
     `狀態：${esc({ ready: "就緒", indexing: "建立索引中", error: "錯誤", empty: "沒有檔案" }[g.status] || g.status)}${g.status_detail ? `（${esc(g.status_detail)}）` : ""}`,
     `${g.page_count} 頁 · ${g.chunk_count} 個段落${g.media?.length ? `（含教學錄音逐字稿）` : ""}`,
     `檢索：BM25 關鍵字${g.embed_model ? ` + 向量（${esc(g.embed_model)}）` : "（未使用向量）"}`,
-    h ? `模型：${esc(h.model)}${h.api_key_env ? "" : `（未偵測到 ${h.provider === "gemini" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY"} 環境變數）`}` : "",
+    h ? `模型：${esc(h.model)}${h.api_key_env || state.access.public ? "" : `（未偵測到 ${h.provider === "gemini" ? "GEMINI_API_KEY" : "ANTHROPIC_API_KEY"} 環境變數）`}` : "",
     emb?.error ? `向量模型錯誤：${esc(emb.error)}` : "",
   ]
     .filter(Boolean)
@@ -1675,6 +1820,7 @@ async function renderBook() {
 $("#add-files").onsubmit = async (e) => {
   e.preventDefault();
   const form = e.target;
+  if (!canUpload(form)) return;
   const btn = $("button[type=submit]", form);
   const label = btn.textContent;
   btn.disabled = true;
@@ -1714,7 +1860,11 @@ $("#search-test").onsubmit = async (e) => {
 
 $("#btn-reindex").onclick = async () => {
   if (!confirm("重新讀取規則書並建立索引？教學也會重新產生。")) return;
-  state.game = await api(`/api/games/${state.game.id}/reindex`, { method: "POST" });
+  try {
+    state.game = await api(`/api/games/${state.game.id}/reindex`, { method: "POST" });
+  } catch (err) {
+    return toast(err.message);
+  }
   renderStatus();
   renderBook();
   tick();
@@ -1734,4 +1884,5 @@ new ResizeObserver(() => {
 }).observe($("#composer"));
 
 Speech.init();
-route();
+// 先知道是不是公開版再畫第一頁，畫面才不會先出現用不到的欄位又消失
+refreshAccess().then(route);

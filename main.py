@@ -12,6 +12,8 @@ from pathlib import Path
 
 import uvicorn
 
+from app import config
+
 
 def main():
     parser = argparse.ArgumentParser(description="TableJudger server")
@@ -26,7 +28,17 @@ def main():
         certs = Path(__file__).parent / "certs"
         ssl = {"ssl_certfile": str(certs / "cert.pem"), "ssl_keyfile": str(certs / "key.pem")}
 
-    uvicorn.run("app.main:app", host=args.host, port=args.port, reload=args.reload, **ssl)
+    uvicorn.run(
+        "app.main:app",
+        host=args.host,
+        port=args.port,
+        reload=args.reload,
+        # 只有本機的轉送程式（Tailscale）說的訪客 IP 才算數，外面的人不能自己假造
+        proxy_headers=True,
+        forwarded_allow_ips="127.0.0.1",
+        access_log=not config.PUBLIC,  # 公開模式不記錄訪客 IP
+        **ssl,
+    )
 
 
 if __name__ == "__main__":

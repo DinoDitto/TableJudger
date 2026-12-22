@@ -8,7 +8,7 @@
 """
 
 from . import config
-from .llm_common import Session, TurnError, chunk_source, chunk_title, parse_time  # noqa: F401
+from .llm_common import LOCAL, Caller, Session, TurnError, chunk_source, chunk_title, parse_time  # noqa: F401
 
 if config.PROVIDER == "gemini":
     from . import llm_gemini as backend

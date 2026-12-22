@@ -10,6 +10,9 @@ data/games/<game_id>/
   tutorial.json      5 分鐘教學（快取）
   house_rules.json   本桌家規
   feedback.jsonl     「OK / 判錯了」紀錄（之後可算判定正確率）
+
+公開模式的示範遊戲大家共用，所以家規和回饋改存在各訪客自己的資料夾：
+data/visitors/<訪客>/<game_id>/{house_rules.json, feedback.jsonl}
 """
 
 from __future__ import annotations
@@ -60,6 +63,20 @@ def game_dir(game_id: str) -> Path:
     return config.GAMES_DIR / game_id
 
 
+def side_owner(game: dict, visitor: str) -> str:
+    """這款遊戲的家規、回饋要存在誰名下。空字串 = 跟著遊戲走（本機模式、自己上傳的遊戲）。"""
+    return visitor if game.get("demo") and visitor else ""
+
+
+def _side_dir(game_id: str, owner: str = "") -> Path:
+    d = game_dir(game_id)
+    if not owner:
+        return d
+    if not re.fullmatch(r"[a-f0-9]{32}", owner):
+        raise KeyError(owner)
+    return config.DATA_DIR / "visitors" / owner / game_id
+
+
 # ---------------- games ----------------
 def list_games() -> list[dict]:
     if not config.GAMES_DIR.exists():
@@ -79,7 +96,7 @@ def get_game(game_id: str) -> dict:
     return meta
 
 
-def create_game(name: str) -> dict:
+def create_game(name: str, owner: str = "") -> dict:
     game_id = uuid.uuid4().hex[:12]
     d = game_dir(game_id)
     (d / "files").mkdir(parents=True)
@@ -96,6 +113,8 @@ def create_game(name: str) -> dict:
         "page_count": 0,
         "embed_model": None,
     }
+    if owner:
+        meta["owner"] = owner
     _write(d / "meta.json", meta)
     return meta
 
@@ -206,13 +225,13 @@ def set_tutorial(game_id: str, **fields) -> dict:
 
 
 # ---------------- house rules ----------------
-def list_house_rules(game_id: str) -> list[dict]:
-    return _read(game_dir(game_id) / "house_rules.json", [])
+def list_house_rules(game_id: str, owner: str = "") -> list[dict]:
+    return _read(_side_dir(game_id, owner) / "house_rules.json", [])
 
 
-def add_house_rule(game_id: str, text: str, note: str = "", source: str = "manual") -> dict:
+def add_house_rule(game_id: str, text: str, note: str = "", source: str = "manual", owner: str = "") -> dict:
     with _lock:
-        rules = list_house_rules(game_id)
+        rules = list_house_rules(game_id, owner)
         rule = {
             "id": max((r["id"] for r in rules), default=0) + 1,
             "text": text.strip(),
@@ -222,36 +241,42 @@ def add_house_rule(game_id: str, text: str, note: str = "", source: str = "manua
             "created_at": _now(),
         }
         rules.append(rule)
-        _write(game_dir(game_id) / "house_rules.json", rules)
+        d = _side_dir(game_id, owner)
+        d.mkdir(parents=True, exist_ok=True)
+        _write(d / "house_rules.json", rules)
         return rule
 
 
-def update_house_rule(game_id: str, rule_id: int, **fields) -> dict:
+def update_house_rule(game_id: str, rule_id: int, owner: str = "", **fields) -> dict:
     with _lock:
-        rules = list_house_rules(game_id)
+        rules = list_house_rules(game_id, owner)
         for r in rules:
             if r["id"] == rule_id:
                 r.update({k: v for k, v in fields.items() if v is not None})
-                _write(game_dir(game_id) / "house_rules.json", rules)
+                _write(_side_dir(game_id, owner) / "house_rules.json", rules)
                 return r
         raise KeyError(rule_id)
 
 
-def delete_house_rule(game_id: str, rule_id: int) -> None:
+def delete_house_rule(game_id: str, rule_id: int, owner: str = "") -> None:
     with _lock:
-        rules = [r for r in list_house_rules(game_id) if r["id"] != rule_id]
-        _write(game_dir(game_id) / "house_rules.json", rules)
+        before = list_house_rules(game_id, owner)
+        rules = [r for r in before if r["id"] != rule_id]
+        if len(rules) != len(before):
+            _write(_side_dir(game_id, owner) / "house_rules.json", rules)
 
 
 # ---------------- feedback ----------------
-def add_feedback(game_id: str, record: dict) -> None:
+def add_feedback(game_id: str, record: dict, owner: str = "") -> None:
     with _lock:
-        with open(game_dir(game_id) / "feedback.jsonl", "a", encoding="utf-8") as f:
+        d = _side_dir(game_id, owner)
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / "feedback.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({**record, "at": _now()}, ensure_ascii=False) + "\n")
 
 
-def feedback_stats(game_id: str) -> dict:
-    path = game_dir(game_id) / "feedback.jsonl"
+def feedback_stats(game_id: str, owner: str = "") -> dict:
+    path = _side_dir(game_id, owner) / "feedback.jsonl"
     stats = {"ok": 0, "wrong": 0}
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -259,3 +284,20 @@ def feedback_stats(game_id: str) -> dict:
             if v in stats:
                 stats[v] += 1
     return stats
+
+
+# ---------------- 公開模式：過期清除 ----------------
+def purge_expired(max_age: float) -> list[str]:
+    """刪掉訪客上傳超過 max_age 秒的遊戲，以及太久沒動的示範遊戲家規。
+    只動有 owner 的遊戲：示範遊戲和本機建立的遊戲不會被刪。"""
+    cutoff = time.time() - max_age
+    gone = [g["id"] for g in list_games() if g.get("owner") and not g.get("demo") and g["created_at"] < cutoff]
+    for game_id in gone:
+        delete_game(game_id)
+    visitors = config.DATA_DIR / "visitors"
+    with _lock:  # 避免剛好有人正在寫家規
+        for d in visitors.iterdir() if visitors.exists() else []:
+            times = [f.stat().st_mtime for f in d.rglob("*") if f.is_file()]
+            if max(times, default=0) < cutoff:
+                shutil.rmtree(d, ignore_errors=True)
+    return gone

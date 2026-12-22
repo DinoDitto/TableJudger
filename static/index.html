@@ -38,6 +38,8 @@
       <p class="tagline">讀懂你手上的規則書，對局中即時回答。</p>
     </header>
 
+    <div id="access-panel" class="panel access-panel" hidden></div>
+
     <div id="game-list" class="game-list"></div>
 
     <form id="new-game" class="panel new-game">
@@ -50,13 +52,14 @@
         <span>規則書：PDF 或拍照／截圖（可多選，截圖會依檔名排成頁序）</span>
         <input name="files" type="file" accept="application/pdf,image/*" multiple required />
       </label>
-      <label class="field">
+      <label class="field local-only">
         <span>教學錄音（選填）：有人講解規則的錄音，AI 會參考講法整理教學與常見問題</span>
         <input name="files" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.webm" multiple />
       </label>
       <p class="form-error" role="alert" hidden></p>
       <button class="btn primary block" type="submit">上傳並讀取規則書</button>
-      <p class="hint">只處理你自己上傳的檔案。圖片頁由 AI 辨識文字；錄音在本機轉成逐字稿，不會上傳到雲端。第一次會下載模型，比較久。</p>
+      <p id="public-upload-note" class="hint public-only"></p>
+      <p class="hint local-only">只處理你自己上傳的檔案。圖片頁由 AI 辨識文字；錄音在本機轉成逐字稿，不會上傳到雲端。第一次會下載模型，比較久。</p>
     </form>
   </section>
 
@@ -69,6 +72,7 @@
       <div class="game-title">
         <h1 id="game-name"></h1>
         <button id="turn-pill" class="turn-pill" type="button"></button>
+        <button id="trial-pill" class="turn-pill trial-pill public-only" type="button"></button>
       </div>
       <button class="icon-btn" id="btn-tts" aria-label="自動朗讀回答" title="自動朗讀回答">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9.5h3L12 5.5v13l-4.5-4h-3a1 1 0 01-1-1v-3a1 1 0 011-1z" /><path class="wave" d="M15.5 9a4 4 0 010 6M18.5 6.5a7.5 7.5 0 010 11" /></svg>
@@ -121,13 +125,16 @@
       <div class="panel">
         <h2>規則書檔案</h2>
         <div id="file-list"></div>
-        <h3>教學錄音</h3>
-        <div id="media-list"></div>
-        <form id="add-files" class="add-files">
+        <div class="local-only">
+          <h3>教學錄音</h3>
+          <div id="media-list"></div>
+        </div>
+        <p class="hint demo-only">這是大家共用的示範遊戲，不能修改。想用自己的規則書，請回首頁新增遊戲。</p>
+        <form id="add-files" class="add-files edit-only">
           <input type="file" name="files" accept="application/pdf,image/*,audio/*,.m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,.webm" multiple required aria-label="選擇要加入的檔案" />
           <p class="form-error" role="alert" hidden></p>
           <button class="btn" type="submit">加入檔案並重建索引</button>
-          <p class="hint">可加入規則書 PDF、截圖或教學錄音。</p>
+          <p class="hint">可加入規則書 PDF、截圖<span class="local-only">或教學錄音</span>。</p>
         </form>
       </div>
       <form id="search-test" class="panel">
@@ -142,7 +149,7 @@
       <div class="panel">
         <h3>系統狀態</h3>
         <div id="system-status" class="muted"></div>
-        <div class="row-gap">
+        <div class="row-gap edit-only">
           <button id="btn-reindex" class="btn ghost" type="button">重建索引</button>
           <button id="btn-delete-game" class="btn danger-ghost" type="button">刪除這款遊戲</button>
         </div>

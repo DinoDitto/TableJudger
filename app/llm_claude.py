@@ -21,7 +21,9 @@ import anthropic
 
 from . import config, prompts, store
 from .llm_common import (
+    LOCAL,
     NO_HITS,
+    Caller,
     Session,
     TurnError,
     chunk_source,
@@ -183,7 +185,7 @@ def _stream_once(system: str, messages: list) -> Iterator[dict]:
         return stream.get_final_message()
 
 
-def judge_turn(session: Session, game: dict, question: str, match: dict | None = None) -> Iterator[dict]:
+def judge_turn(session: Session, game: dict, question: str, match: dict | None = None, caller: Caller = LOCAL) -> Iterator[dict]:
     """回答一個規則問題。產生前端事件：
     checkpoint / rollback / status / search / text / cite / done / error
     """
@@ -279,7 +281,7 @@ def judge_turn(session: Session, game: dict, question: str, match: dict | None =
 
 
 # ---------------------------------------------------------------- 5 分鐘教學
-def generate_tutorial(game: dict) -> dict:
+def generate_tutorial(game: dict, caller: Caller = LOCAL) -> dict:
     content = [{"type": "text", "text": t} for t in tutorial_texts(game)]
     try:
         with client().beta.messages.stream(
@@ -313,7 +315,7 @@ def generate_tutorial(game: dict) -> dict:
         raise TurnError("教學格式解析失敗，請再試一次。") from e
 
 
-def ocr_page(image_jpeg: bytes, label: str, page_no: int) -> str:
+def ocr_page(image_jpeg: bytes, label: str, page_no: int, caller: Caller = LOCAL) -> str:
     """用 Claude 的影像辨識把沒有文字層的規則書頁面（掃描、拍照）轉成文字。"""
     try:
         with client().beta.messages.stream(
@@ -353,7 +355,7 @@ def ocr_page(image_jpeg: bytes, label: str, page_no: int) -> str:
 
 
 # ---------------------------------------------------------------- 聽不懂
-def explain_stream(game: dict, step: dict, times: int = 1) -> Iterator[dict]:
+def explain_stream(game: dict, step: dict, times: int = 1, caller: Caller = LOCAL) -> Iterator[dict]:
     content = explain_text(game, step, times)
     try:
         with client().beta.messages.stream(

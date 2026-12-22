@@ -5,15 +5,45 @@ uv run python -m app.cli list
 uv run python -m app.cli search <game_id> "這張跟這張可以同時出嗎"
 uv run python -m app.cli tutorial <game_id>
 uv run python -m app.cli models          列出你的金鑰能用的模型
+uv run python -m app.cli demo <game_id>  設成公開版的示範遊戲（加 --off 取消）
+uv run python -m app.cli usage           看試用金鑰花了多少
 """
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
-from . import config, jobs, llm, store
+from . import config, jobs, llm, store, usage
 from .retrieval import get_index
+
+
+def _caller() -> llm.Caller:
+    """命令列是主人自己在用：公開模式下也明確用 .env 的金鑰（優先用自己的，沒有才用試用金鑰）。"""
+    if not config.PUBLIC:
+        return llm.LOCAL
+    return llm.Caller(key=os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or config.TRIAL_API_KEY)
+
+
+def set_demo(game_id: str, on: bool) -> None:
+    game = store.get_game(game_id)
+    if on:
+        if game.get("media"):
+            sys.exit("這款遊戲有教學錄音。示範遊戲是公開的，錄音和逐字稿會被所有人看到；請另外建一款只有規則書的。")
+        if game.get("owner"):
+            sys.exit("這是訪客上傳的遊戲，不能拿來當示範。")
+        if game["status"] != "ready" or store.get_tutorial(game_id).get("status") != "ready":
+            sys.exit("索引或教學還沒完成。先執行 app.cli tutorial <game_id>。")
+    store.update_game(game_id, demo=on)
+    print(f"{game['name']}（{game_id}）{'已設成示範遊戲' if on else '不再是示範遊戲'}")
+
+
+def show_usage() -> None:
+    s = usage.summary()
+    print(f"試用累計 NT${s['total_twd']:.2f} / {config.TRIAL_TOTAL_TWD:g}（每日上限 {config.TRIAL_DAILY_TWD:g}）")
+    for day, n, people, twd, tin, tout in s["days"]:
+        print(f"  {day}  {n:>3} 次  {people:>3} 人  NT${twd:.2f}  輸入 {tin}  輸出 {tout}")
 
 
 def main() -> None:
@@ -34,7 +64,16 @@ def main() -> None:
     sub.add_parser("models", help="列出目前的金鑰能用的模型（依 TJ_PROVIDER）")
     w = sub.add_parser("transcribe", help="把教學錄音轉成逐字稿（本機 Whisper，結果會快取給網頁版使用）")
     w.add_argument("audio", nargs="+", type=Path)
+    d = sub.add_parser("demo", help="設成公開版的示範遊戲")
+    d.add_argument("game_id")
+    d.add_argument("--off", action="store_true")
+    sub.add_parser("usage", help="看試用金鑰花了多少")
     args = ap.parse_args()
+
+    if args.cmd == "demo":
+        return set_demo(args.game_id, not args.off)
+    if args.cmd == "usage":
+        return show_usage()
 
     if args.cmd == "transcribe":
         from . import transcribe as tr
@@ -61,7 +100,7 @@ def main() -> None:
         game = store.create_game(args.name)
         for pdf in args.pdfs:
             store.add_file(game["id"], pdf.name, pdf.read_bytes())
-        jobs.run_index(game["id"])
+        jobs.run_index(game["id"], _caller())
         meta = store.get_game(game["id"])
         print(json.dumps(meta, ensure_ascii=False, indent=2))
     elif args.cmd == "list":
@@ -74,7 +113,7 @@ def main() -> None:
         for h in index.search(args.query, k=args.k):
             print(f"\n[{h['score']}] {llm.chunk_title(h)}\n{h['text'][:200]}")
     elif args.cmd == "tutorial":
-        jobs.run_tutorial(args.game_id)
+        jobs.run_tutorial(args.game_id, _caller())
         print(json.dumps(store.get_tutorial(args.game_id), ensure_ascii=False, indent=2))
 
 
@@ -83,7 +122,8 @@ def list_models() -> None:
     if config.PROVIDER == "gemini":
         from .llm_gemini import client
 
-        for m in client().models.list():
+        api = client(_caller())
+        for m in api.models.list():
             actions = m.supported_actions or []
             if "generateContent" in actions:
                 print(f"{m.name.removeprefix('models/'):<40} {m.display_name or ''}")

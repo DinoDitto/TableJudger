@@ -66,6 +66,7 @@ class Embedder:
     """延遲載入的 sentence-transformers 模型（整個程式共用一份）。"""
 
     _lock = threading.Lock()
+    _encode_lock = threading.Lock()  # 同一個模型不能同時給多個執行緒用（Mac 的 GPU 尤其會當掉）
     _model = None
     _failed: str | None = None
 
@@ -105,7 +106,8 @@ class Embedder:
         out = []
         batch = 16
         for i in range(0, len(texts), batch):
-            vecs = model.encode(texts[i : i + batch], normalize_embeddings=True, convert_to_numpy=True)
+            with cls._encode_lock:  # 每批放開一次，建索引時別人的提問才插得進來
+                vecs = model.encode(texts[i : i + batch], normalize_embeddings=True, convert_to_numpy=True)
             out.append(vecs.astype(np.float32))
             if progress:
                 progress(min(i + batch, len(texts)), len(texts))

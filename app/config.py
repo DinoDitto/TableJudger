@@ -49,3 +49,39 @@ TOP_K = int(os.getenv("TJ_TOP_K", "6"))
 WHISPER_MODEL = os.getenv("TJ_WHISPER_MODEL", "large-v3")
 WHISPER_DEVICE = os.getenv("TJ_WHISPER_DEVICE", "auto")  # auto / cuda / cpu
 CHUNK_CHARS = int(os.getenv("TJ_CHUNK_CHARS", "500"))
+
+# --- 公開試用（TJ_PUBLIC=1）---
+# 關著的時候就是原本的單機版。打開後：每個訪客只看得到自己的遊戲和示範遊戲，
+# 沒有自備金鑰的人只能用 TJ_TRIAL_API_KEY 試用示範遊戲，並受下面幾道上限管制。
+PUBLIC = os.getenv("TJ_PUBLIC", "0") == "1"
+if PUBLIC and PROVIDER != "gemini":
+    raise SystemExit("公開模式（TJ_PUBLIC=1）只支援 Gemini，請設定 TJ_PROVIDER=gemini")
+TRIAL_API_KEY = os.getenv("TJ_TRIAL_API_KEY", "").strip()  # 刻意不沿用 GEMINI_API_KEY，避免不小心公開
+COOKIE_SECURE = os.getenv("TJ_COOKIE_SECURE", "1") != "0"
+
+TRIAL_PER_VISITOR = int(os.getenv("TJ_TRIAL_PER_VISITOR", "5"))  # 每個瀏覽器總共幾次
+TRIAL_PER_IP_DAY = int(os.getenv("TJ_TRIAL_PER_IP_DAY", "20"))  # 每個 IP 每天幾次
+TRIAL_DAILY_TWD = float(os.getenv("TJ_TRIAL_DAILY_TWD", "15"))  # 全站每天最多花多少台幣
+TRIAL_TOTAL_TWD = float(os.getenv("TJ_TRIAL_TOTAL_TWD", "80"))  # 全站累計最多花多少台幣
+TRIAL_RESERVE_TWD = float(os.getenv("TJ_TRIAL_RESERVE_TWD", "2"))  # 每次呼叫前先預扣，結束後依實際用量結算
+TRIAL_CONCURRENT = int(os.getenv("TJ_TRIAL_CONCURRENT", "2"))
+TRIAL_MAX_ROUNDS = int(os.getenv("TJ_TRIAL_MAX_ROUNDS", "4"))
+TRIAL_MAX_OUTPUT = int(os.getenv("TJ_TRIAL_MAX_OUTPUT", "4096"))  # 含思考
+TRIAL_EFFORT = os.getenv("TJ_TRIAL_EFFORT", "low")
+USD_TWD = float(os.getenv("TJ_USD_TWD", "33"))  # 刻意抓高一點
+
+# 每百萬 token 的美元單價：(生效日, 輸入, 快取輸入, 輸出含思考)，日期由舊到新。
+# 來源：Gemini API 定價頁（2026-12-23 查）。換模型要先補上單價，否則試用會停用。
+PRICES = {
+    "gemini-3.8-flash": [
+        ("2000-01-01", 0.75, 0.075, 3.75),
+        ("2027-01-01", 1.50, 0.15, 7.50),
+    ],
+}
+
+PUBLIC_MAX_UPLOAD_MB = int(os.getenv("TJ_PUBLIC_MAX_UPLOAD_MB", "20"))  # 每次上傳總計
+PUBLIC_MAX_PAGES = int(os.getenv("TJ_PUBLIC_MAX_PAGES", "40"))  # 每款遊戲
+PUBLIC_MAX_GAMES = int(os.getenv("TJ_PUBLIC_MAX_GAMES", "3"))  # 每位訪客
+PUBLIC_MAX_GAMES_TOTAL = int(os.getenv("TJ_PUBLIC_MAX_GAMES_TOTAL", "60"))  # 全站訪客上傳的遊戲，避免硬碟被塞滿
+PUBLIC_MAX_JOBS = int(os.getenv("TJ_PUBLIC_MAX_JOBS", "5"))
+PUBLIC_KEEP_DAYS = int(os.getenv("TJ_PUBLIC_KEEP_DAYS", "14"))

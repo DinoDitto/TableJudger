@@ -377,6 +377,8 @@ app/
 ├─ llm_common.py        兩邊共用：送給模型的內容、出處格式
 ├─ prompts.py           所有提示詞與教學 JSON 格式
 ├─ store.py             data/games/ 的讀寫
+├─ access.py            公開試用版：訪客識別、自備金鑰、請求限制、安全標頭
+├─ usage.py             公開試用版：試用額度的帳本（data/usage.db）
 ├─ config.py            設定（環境變數與 .env）
 └─ cli.py               命令列工具
 static/
@@ -387,6 +389,7 @@ static/
 └─ logo.svg 等圖示
 tests/                  離線測試（不需要 API 金鑰）
 scripts/                make_sample_rulebook.py：產生虛構桌遊的測試規則書
+deploy/                 install-mac.sh：Mac 自動啟動
 docs/screenshots/       README 的操作畫面截圖
 ```
 
@@ -409,11 +412,62 @@ docs/screenshots/       README 的操作畫面截圖
 
 **回答速度**：每個問題至少要和雲端模型來回兩趟（先決定查什麼，查完再回答），每趟都會先思考。想更快可以把 `TJ_EFFORT_JUDGE` 設成 `low`，但遇到複雜的規則互動可能判得差一點。
 
+## 公開試用部署
+
+放到網路上給別人用時，**一定要先設 `TJ_PUBLIC=1`**。沒有設的話是單機版，任何連得進來的人都能改你的資料、花你的額度。
+
+打開後：
+
+- 沒有金鑰的人可以試用**示範遊戲**，花 `TJ_TRIAL_API_KEY` 的額度，並受下面的上限管制。
+- 填自己 Gemini 金鑰的人不受試用上限，也可以上傳規則書（只有自己看得到，14 天後自動刪除）。金鑰只在記憶體裡用，不存檔、不寫紀錄。
+- 公開版只支援 Gemini，不收教學錄音。
+
+| 變數 | 預設 | 說明 |
+|---|---|---|
+| `TJ_TRIAL_API_KEY` | 無 | 試用專用的金鑰，不會沿用 `GEMINI_API_KEY`；留空就不開放試用 |
+| `TJ_TRIAL_PER_VISITOR` | `5` | 每個瀏覽器總共幾次（提問、聽不懂都算） |
+| `TJ_TRIAL_PER_IP_DAY` | `20` | 每個 IP 每天幾次 |
+| `TJ_TRIAL_DAILY_TWD` / `TJ_TRIAL_TOTAL_TWD` | `15` / `80` | 全站每天、累計最多花多少台幣 |
+
+清掉 cookie 可以重拿次數，真正保住錢的是後兩項和 Google 端的花費上限。花費依 `app/config.py` 的單價表估算；換模型要先補上單價，否則試用會停用。
+
+### 用 Mac 當主機（Tailscale Funnel）
+
+需要 Apple 晶片的 Mac（`uname -m` 顯示 `arm64`），記憶體建議 8GB 以上。
+
+1. **金鑰**：在 [Google AI Studio](https://aistudio.google.com/) 另開一個專案，建立試用金鑰，設定每月花費上限，並關閉自動儲值。
+2. **示範遊戲**：在原本的電腦建立一款**沒有錄音**的遊戲，教學做好後設成示範：
+   ```bash
+   uv run python -m app.cli add "爆炸貓" 規則書.pdf
+   uv run python -m app.cli tutorial <game_id>
+   uv run python -m app.cli demo <game_id>
+   ```
+3. **安裝**：在 Mac 裝好 [uv](https://docs.astral.sh/uv/) 和 [Tailscale](https://tailscale.com/download)，clone 專案後執行 `uv sync`。
+4. **資料**：只複製示範遊戲那一個資料夾到 Mac 的 `data/games/<game_id>/`。不要複製整個 `data/`，裡面有你自己的錄音和逐字稿。
+5. **設定**：建立 `.env`：
+   ```
+   TJ_PROVIDER=gemini
+   TJ_PUBLIC=1
+   TJ_TRIAL_API_KEY=你的試用金鑰
+   ```
+6. **啟動**：`bash deploy/install-mac.sh`，之後登入 Mac 就會自動啟動。第一次會下載約 2.2GB 的向量模型。
+7. **公開**：`tailscale funnel --bg 8000`，第一次照畫面指示開啟 Funnel，就會得到 `https://….ts.net` 的網址。
+8. **保持上線**：到「系統設定」關閉自動睡眠。有開 FileVault 的話，重開機後要手動登入一次。
+
+```bash
+uv run python -m app.cli usage         # 看試用花了多少
+tailscale funnel --https=443 off       # 緊急關閉網站
+bash deploy/install-mac.sh --remove    # 移除自動啟動
+```
+
+只想停試用、不關網站的話，到 AI Studio 停用試用金鑰即可。
+
 ## 測試與其他指令
 
 ```bash
 uv run python tests/test_gemini_mock.py               # Gemini 後端離線測試（不需要 API 金鑰）
 uv run python tests/test_judge_mock.py                # Claude 後端離線測試（不需要 API 金鑰）
+uv run python tests/test_public.py                    # 公開試用版的權限與額度測試（不需要 API 金鑰）
 uv run python -m app.cli add "遊戲名稱" 規則書.pdf      # 不開網頁，直接匯入規則書並建立索引
 uv run python -m app.cli list                         # 列出遊戲
 uv run python -m app.cli search <game_id> "攻擊卡"     # 不經過 AI，直接看檢索結果

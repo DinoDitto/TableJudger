@@ -134,6 +134,36 @@ def render_page_image(pdf_path: Path, page_no: int, max_edge: int = 2576, max_to
     return data
 
 
+def count_pages(path: Path) -> int:
+    with pymupdf.open(path) as doc:
+        return doc.page_count
+
+
+def check_uploads(pdfs: list[bytes], images: list[bytes], pages_left: int) -> None:
+    """公開模式：寫入之前先確認打得開、頁數沒超過、圖片解開後不會吃光記憶體。"""
+    pages = len(images)
+    for data in pdfs:
+        try:
+            with pymupdf.open(stream=data, filetype="pdf") as doc:
+                if doc.needs_pass:
+                    raise IngestError("這份 PDF 有密碼保護，請先解除再上傳")
+                pages += doc.page_count
+        except IngestError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise IngestError("無法讀取這份 PDF，檔案可能壞了") from e
+    if pages > pages_left:
+        raise IngestError(f"公開版每款遊戲還能再加 {max(pages_left, 0)} 頁，這次共 {pages} 頁")
+    for data in images:
+        try:
+            info = pymupdf.image_profile(data)
+            pixels = info["width"] * info["height"]
+        except Exception as e:  # noqa: BLE001
+            raise IngestError("無法讀取圖片，請改用 JPG 或 PNG") from e
+        if pixels > 60_000_000:
+            raise IngestError("圖片太大了，請縮小到 6000 萬畫素以內")
+
+
 def images_to_pdf(images: list[bytes]) -> bytes:
     """把多張規則書截圖（依上傳順序）合併成一份 PDF，之後走同一條 OCR 流程。"""
     out = pymupdf.open()
