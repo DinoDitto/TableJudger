@@ -17,6 +17,7 @@
 </p>
 <p align="center"><sub>5 分鐘教學 · 裁判判定 · 從出處聽老師原音（完整操作見<a href="#操作說明">操作說明</a>）</sub></p>
 <p align="center">▶ <a href="https://youtu.be/rPDuJLvfpwk"><b>觀看介紹影片（YouTube）</b></a>：功能介紹與實機 Demo</p>
+<p align="center">🎲 <a href="https://tablejudger.tailaba68e.ts.net"><b>線上試用</b></a>：不用安裝，每人可免費試問 5 次示範遊戲；填入自己的 Gemini 金鑰可繼續使用</p>
 
 > 期末專題：智慧人機互動 第 73 組。
 
