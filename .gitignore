@@ -51,3 +51,6 @@ rule_book/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 暫時的交接文件：Mac 上線已完成
+/HANDOFF_MAC.md
