@@ -1,5 +1,14 @@
 # TableJudger：你的桌遊規則裁判與教學夥伴
 
+<p align="center">
+  <a href="https://tablejudger.tailaba68e.ts.net"><img src="docs/try-online.svg" width="440" alt="立即線上試玩 TableJudger"></a>
+</p>
+<p align="center">
+  <b><a href="https://tablejudger.tailaba68e.ts.net">tablejudger.tailaba68e.ts.net</a></b><br>
+  示範遊戲「爆炸貓」，每人免費 5 次（提問和「聽不懂」合計）；填入自己的 Gemini 金鑰可以繼續用，也能上傳自己的規則書。<br>
+  <sub>試用版不含教學錄音。全站的試用額度有限，用完後請改填自己的金鑰。</sub>
+</p>
+
 上傳一款桌遊的規則書（PDF 或拍照／截圖），再加上一段有人講解規則的錄音（選填），TableJudger 會：
 
 - **5 分鐘教學**：整理成五個步驟（目標 → 準備 → 回合流程 → 重要細節 → 勝利條件）。每一步有大字重點和口語講稿，並附上錄音裡老師最好懂的講法。有「上一步／重聽／聽不懂／下一步」，按「聽不懂」會換個比喻再講一次。
@@ -17,7 +26,6 @@
 </p>
 <p align="center"><sub>5 分鐘教學 · 裁判判定 · 從出處聽老師原音（完整操作見<a href="#操作說明">操作說明</a>）</sub></p>
 <p align="center">▶ <a href="https://youtu.be/rPDuJLvfpwk"><b>觀看介紹影片（YouTube）</b></a>：功能介紹與實機 Demo</p>
-<p align="center">🎲 <a href="https://tablejudger.tailaba68e.ts.net"><b>線上試用</b></a>：不用安裝，每人可免費試問 5 次示範遊戲；填入自己的 Gemini 金鑰可繼續使用</p>
 
 > 期末專題：智慧人機互動 第 73 組。
 
@@ -31,10 +39,10 @@
 
 ```bash
 uv sync                 # 一般安裝
-uv sync --extra gpu     # 有 NVIDIA 顯卡：加裝 CUDA 函式庫，錄音轉文字快幾十倍
+uv sync --extra gpu     # 有 NVIDIA 顯卡：加裝 CUDA 函式庫，錄音轉文字快很多
 ```
 
-第一次使用時會自動下載兩個本機模型（之後就不用網路）：
+第一次用到時會自動下載這兩個本機模型，之後不用再下載（沒有上傳錄音就不會下載第二個）：
 
 | 模型 | 用途 | 大小 |
 |---|---|---|
@@ -43,7 +51,7 @@ uv sync --extra gpu     # 有 NVIDIA 顯卡：加裝 CUDA 函式庫，錄音轉�
 
 ### 2. 設定雲端模型：Gemini 或 Claude
 
-裁判、教學、聽不懂、圖片辨識這四個功能會呼叫雲端模型，可以選 **Gemini**（預設）或 **Claude**，其他部分都在本機執行。先把 `.env.example` 複製成 `.env`，金鑰填在 `.env`（這個檔案不會進版本庫）：
+裁判、教學、聽不懂、圖片辨識這四個功能會呼叫雲端模型，可以選 **Gemini**（`.env.example` 的預設）或 **Claude**。檢索和錄音轉文字在本機執行；語音提問由瀏覽器辨識（見「隱私與注意事項」）。先把 `.env.example` 複製成 `.env`，金鑰填在 `.env`（這個檔案不會進版本庫）：
 
 ```bash
 copy .env.example .env    # Windows 命令提示字元
@@ -58,7 +66,7 @@ uv run python -m app.cli models
 
 **Claude**：在 `.env` 設定 `TJ_PROVIDER=claude`，再用瀏覽器登入 `ant auth login`（或填入 `ANTHROPIC_API_KEY`）。
 
-沒有設定 `TJ_PROVIDER` 時，有 Gemini 金鑰（而且沒有 Claude 金鑰）就用 Gemini。目前用哪個模型，可以在網頁「規則書」頁下方的系統狀態看到。
+沒有設定 `TJ_PROVIDER` 時，有 Gemini 金鑰（而且沒有 Claude 金鑰）就用 Gemini，其他情況用 Claude。目前用哪個模型，可以在網頁「規則書」頁下方的系統狀態看到。
 
 | | Gemini | Claude |
 |---|---|---|
@@ -75,12 +83,12 @@ uv run python -m app.cli models
 ```bash
 uv run main.py                    # http://localhost:8000
 uv run main.py --host 0.0.0.0     # 讓同一個 Wi-Fi 的手機連進來
-uv run main.py --ssl              # HTTPS（手機要用麥克風必須是 HTTPS）
+uv run main.py --host 0.0.0.0 --ssl   # 手機用 HTTPS 連進來（要用麥克風必須是 HTTPS）
 ```
 
 伺服器啟動後，向量模型會在背景先載入（只用 CPU 時約半分鐘），載完之後提問就不用再等它。
 
-**手機語音提問需要 HTTPS**：瀏覽器只在安全連線下開放麥克風。可以用 [mkcert](https://github.com/FiloSottile/mkcert) 產生憑證放到 `certs/cert.pem`、`certs/key.pem` 再加 `--ssl`，或用 ngrok、Cloudflare Tunnel 這類通道服務。電腦上用 `localhost` 開不需要 HTTPS。語音辨識與朗讀使用瀏覽器內建的 Web Speech API，建議用 Chrome。
+**手機語音提問需要 HTTPS**：瀏覽器只在安全連線下開放麥克風。可以用 [mkcert](https://github.com/FiloSottile/mkcert) 產生憑證放到 `certs/cert.pem`、`certs/key.pem` 再加 `--host 0.0.0.0 --ssl`。用 ngrok、Cloudflare Tunnel 這類通道服務也可以，但網址會對外公開，請先照「[公開試用部署](#公開試用部署)」設定 `TJ_PUBLIC=1`。電腦上用 `localhost` 開不需要 HTTPS。語音辨識與朗讀使用瀏覽器內建的 Web Speech API，建議用 Chrome。
 
 ## 操作說明
 
@@ -341,6 +349,7 @@ sequenceDiagram
 | 回饋 | `POST /api/feedback` | 記錄判對或判錯 |
 | 家規 | `GET …/house_rules`、`POST …/house_rules`、`PATCH …/house_rules/{rule_id}`、`DELETE …/house_rules/{rule_id}`、`GET …/house_rules/export` | 新增、停用、刪除、匯出家規 |
 | 系統 | `GET /api/health` | 目前的模型、金鑰是否設定、向量模型狀態 |
+| | `GET /api/access` | 是不是公開試用版、試用還剩幾次 |
 
 ### 資料存放
 
@@ -359,7 +368,9 @@ data/
 │  ├─ tutorial.json      5 分鐘教學
 │  ├─ house_rules.json   家規
 │  └─ feedback.jsonl     判對、判錯紀錄
-└─ cache/transcripts/    錄音逐字稿快取
+├─ cache/transcripts/    錄音逐字稿快取
+├─ visitors/             公開試用版：每位訪客自己的家規與回饋
+└─ usage.db              公開試用版：試用額度的帳本
 ```
 
 ### 專案結構
@@ -391,7 +402,7 @@ static/
 tests/                  離線測試（不需要 API 金鑰）
 scripts/                make_sample_rulebook.py：產生虛構桌遊的測試規則書
 deploy/                 install-mac.sh：Mac 自動啟動
-docs/screenshots/       README 的操作畫面截圖
+docs/                   README 的操作畫面截圖與試玩按鈕
 ```
 
 ## 設定
@@ -493,7 +504,9 @@ uv run python -m app.cli models                       # 列出你的金鑰能用
 
 ## 隱私與注意事項
 
-- 只處理使用者自行上傳的規則書與錄音，資料都存在本機 `data/`。送到雲端模型的是：問題、規則書文字與圖片頁、錄音逐字稿（產生教學時是完整逐字稿，裁判與「聽不懂」只送相關段落）。音檔本身不會上傳。
+- 只處理使用者自行上傳的規則書與錄音，資料都存在本機 `data/`。送到雲端模型的是：問題、規則書文字與圖片頁、錄音逐字稿（產生教學時是完整逐字稿，裁判與「聽不懂」只送相關段落）。上傳的教學錄音檔本身不會送到雲端。
+- 語音提問用的是瀏覽器內建的語音辨識：在 Chrome 上，按住提問時說的話會送到 Google 的伺服器轉成文字。不想這樣的話，請改用打字提問。
+- 使用線上試用版時，資料存在架設者的伺服器上，不在你的電腦；上傳的規則書 14 天後自動刪除。
 - 這些不會進版本庫（見 `.gitignore`）：`.env`（金鑰）、`data/`（使用者資料）、`certs/` 與 `*.pem`（HTTPS 憑證與私鑰）、`references/` 與所有錄音檔、`rule_book/`（市售規則書）、根目錄的 PDF（課程文件）。
 - 語音轉文字有同音錯字（例如「洗混卡」被聽成「洗魂卡」）。系統會以規則書的名稱為準，逐字稿頁面也會標示「可能有錯字」。
 - 回答標「信心：低」時，請先看出處原文再決定。AI 只提供依據，最後由玩家決定。
